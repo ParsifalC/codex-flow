@@ -29,7 +29,7 @@ public struct TurnDetailView: View {
                     let need = analysis.selectedTurn?.requirement
                     let ready = need?.status == "succeeded" && need?.turnGoal != nil
                     narrative(L("Conversation goal", "会话目标"), hint: nil,
-                        text: ready ? analysis.requirementText : need?.error == "context_limit_exceeded" ? L("Request history exceeds the analysis limit", "需求记录超出分析上限") : stateText(need?.status == "succeeded" ? nil : need?.status), accent: false)
+                        text: ready ? analysis.requirementText : need?.error == "context_limit_exceeded" ? L("Request history exceeds the analysis limit", "需求记录超出分析上限") : need?.error == "daily_limit_exceeded" ? L("Daily analysis limit reached", "已达今日分析调用上限") : analysis.snapshot.paused ? L("Paused in privacy mode", "隐私模式已暂停") : stateText(need?.status == "succeeded" ? nil : need?.status), accent: false)
                         .help(L("Conversation goal as of the selected turn", "截至所选轮次的会话目标"))
                     OverlayDivider()
                     narrative(L("Turn goal", "本轮目标"), hint: nil,
@@ -40,7 +40,7 @@ public struct TurnDetailView: View {
                     }.font(.system(size: 12)).disclosureGroupStyle(OverlayDisclosureStyle())
                     OverlayDivider()
                     narrative(L("Turn result", "本轮结果"), hint: nil,
-                        text: analysis.summaryText ?? (analysis.selectedTurn?.summary.error == "context_limit_exceeded" ? L("Reply too long to summarize; open the original below", "回复超出摘要上限，请查看原文") : analysis.currentTurnWaitingForFinal ? L("Awaiting reply", "待回复") : stateText(analysis.selectedTurn?.summary.status)),
+                        text: analysis.summaryText ?? (analysis.selectedTurn?.summary.error == "context_limit_exceeded" ? L("Reply too long to summarize; open the original below", "回复超出摘要上限，请查看原文") : analysis.selectedTurn?.summary.error == "daily_limit_exceeded" ? L("Daily analysis limit reached", "已达今日分析调用上限") : analysis.snapshot.paused ? L("Paused in privacy mode", "隐私模式已暂停") : analysis.currentTurnWaitingForFinal ? L("Awaiting reply", "待回复") : stateText(analysis.selectedTurn?.summary.status)),
                         expanded: (analysis.summaryText?.count ?? 0) > 120 ? $summaryExpanded : nil, accent: false)
                     coverageNote(analysis.selectedTurn?.summary.coverage)
                     if !isPrivacyMode, !(analysis.selectedTurn?.summary.caveats.isEmpty ?? true) {
@@ -114,7 +114,7 @@ public struct TurnDetailView: View {
         .onAppear { loadDraft() }
         .onChange(of: analysis?.selectedSkill) { _, _ in loadDraft() }
         .onChange(of: isPrivacyMode) { _, hidden in if !hidden { loadDraft() } }
-        .alert(L("Export skill", "导出 Skill"), isPresented: Binding(get: { exportMessage != nil }, set: { if !$0 { exportMessage = nil } })) {
+        .alert(L("Skill action", "技能操作"), isPresented: Binding(get: { exportMessage != nil }, set: { if !$0 { exportMessage = nil } })) {
             Button(L("OK", "好")) { exportMessage = nil }
         } message: { Text(exportMessage ?? "") }
     }
@@ -192,15 +192,32 @@ public struct TurnDetailView: View {
                             .font(.system(size: 12, design: .monospaced)).frame(height: 180)
                             .accessibilityLabel(L("Edit skill draft", "编辑技能草稿"))
                         ForEach(skill.caveats, id: \.self) { Text($0).font(.system(size: 11)).foregroundStyle(OverlayTheme.warning) }
-                        Button(L("Export SKILL.md", "导出 SKILL.md")) { exportSkill() }
-                            .disabled(skillDraft.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                        HStack(spacing: 12) {
+                            Button(L("Export SKILL.md", "导出 SKILL.md")) { exportSkill() }
+                            Button(L("Install to Codex Skills", "安装到 Codex Skills")) { installSkill() }
+                        }
+                        .disabled(skillDraft.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                     } else {
-                        Text(stateText(skill.status)).font(.system(size: 12))
+                        Text(skill.error == "daily_limit_exceeded" ? L("Daily analysis limit reached", "已达今日分析调用上限") : stateText(skill.status)).font(.system(size: 12))
                         if skill.status == "failed" { Button(L("Retry", "重试")) { perform("retry", kind: .skill) } }
                     }
                 }.disclosureGroupStyle(OverlayDisclosureStyle()).font(.system(size: 12))
             }
         }.buttonStyle(.plain).tint(OverlayTheme.accent)
+    }
+    private func installSkill() {
+        guard !isPrivacyMode, analysis?.canExportSkill == true else { return }
+        let draft = skillDraft.text
+        let job = analysis?.selectedSkill?.jobID
+        let session = run.sessionId, turn = run.turnId
+        analysisService?.installDraft(draft, sessionID: session, turnID: turn, jobID: job) { result in
+            switch result {
+            case let .success(path):
+                exportMessage = L("Installed skill to \(path)", "已安装到 \(path)")
+            case let .failure(error):
+                exportMessage = L("Could not install skill: \(error.localizedDescription)", "安装 Skill 失败：\(error.localizedDescription)")
+            }
+        }
     }
     private func exportSkill() {
         guard !isPrivacyMode, analysis?.canExportSkill == true else { return }

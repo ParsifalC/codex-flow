@@ -75,6 +75,11 @@ DEFAULT_MAX_REPAIRS="$(read_default runtime max_repair_cycles)"
 DEFAULT_TELEMETRY_ENABLED="$(read_default telemetry enabled)"
 DEFAULT_TELEMETRY_NOTIFICATIONS="$(read_default telemetry notifications)"
 DEFAULT_TELEMETRY_RETENTION_DAYS="$(read_default telemetry retention_days)"
+DEFAULT_ANALYSIS_ENABLED="$(read_default analysis enabled)"
+DEFAULT_ANALYSIS_AUTO_EXTRACT="$(read_default analysis auto_extract)"
+DEFAULT_ANALYSIS_MODEL="$(read_default analysis model)"
+DEFAULT_ANALYSIS_TIMEOUT_SECONDS="$(read_default analysis timeout_seconds)"
+DEFAULT_ANALYSIS_DAILY_CALL_LIMIT="$(read_default analysis daily_call_limit)"
 
 EXISTING_STRATEGY_ENABLED="$(policy_or_default strategy enabled "$DEFAULT_STRATEGY_ENABLED")"
 EXISTING_STRATEGY="$(policy_or_default strategy profile "$DEFAULT_STRATEGY")"
@@ -110,6 +115,11 @@ EXISTING_UPDATE_INTERVAL="$(policy_or_default update check_interval_hours 24)"
 EXISTING_UPDATE_NOTIFY_CLI="$(policy_or_default update notify_cli true)"
 EXISTING_UPDATE_NOTIFY_APP="$(policy_or_default update notify_app true)"
 EXISTING_UPDATE_AUTO_INSTALL="$(policy_or_default update auto_install true)"
+EXISTING_ANALYSIS_ENABLED="$(policy_or_default analysis enabled "$DEFAULT_ANALYSIS_ENABLED")"
+EXISTING_ANALYSIS_AUTO_EXTRACT="$(policy_or_default analysis auto_extract "$DEFAULT_ANALYSIS_AUTO_EXTRACT")"
+EXISTING_ANALYSIS_MODEL="$(policy_or_default analysis model "$DEFAULT_ANALYSIS_MODEL")"
+EXISTING_ANALYSIS_TIMEOUT_SECONDS="$(policy_or_default analysis timeout_seconds "$DEFAULT_ANALYSIS_TIMEOUT_SECONDS")"
+EXISTING_ANALYSIS_DAILY_CALL_LIMIT="$(policy_or_default analysis daily_call_limit "$DEFAULT_ANALYSIS_DAILY_CALL_LIMIT")"
 
 STRATEGY_ENABLED="${CODEX_FLOW_STRATEGY_ENABLED:-$EXISTING_STRATEGY_ENABLED}"
 STRATEGY_PROFILE="${CODEX_FLOW_STRATEGY:-$EXISTING_STRATEGY}"
@@ -146,6 +156,11 @@ UPDATE_INTERVAL="${CODEX_FLOW_UPDATE_CHECK_INTERVAL_HOURS:-$EXISTING_UPDATE_INTE
 UPDATE_NOTIFY_CLI="${CODEX_FLOW_UPDATE_NOTIFY_CLI:-$EXISTING_UPDATE_NOTIFY_CLI}"
 UPDATE_NOTIFY_APP="${CODEX_FLOW_UPDATE_NOTIFY_APP:-$EXISTING_UPDATE_NOTIFY_APP}"
 UPDATE_AUTO_INSTALL="${CODEX_FLOW_UPDATE_AUTO_INSTALL:-$EXISTING_UPDATE_AUTO_INSTALL}"
+ANALYSIS_ENABLED="${CODEX_FLOW_ANALYSIS_ENABLED:-$EXISTING_ANALYSIS_ENABLED}"
+ANALYSIS_AUTO_EXTRACT="${CODEX_FLOW_ANALYSIS_AUTO_EXTRACT:-$EXISTING_ANALYSIS_AUTO_EXTRACT}"
+ANALYSIS_MODEL="${CODEX_FLOW_ANALYSIS_MODEL:-$EXISTING_ANALYSIS_MODEL}"
+ANALYSIS_TIMEOUT_SECONDS="${CODEX_FLOW_ANALYSIS_TIMEOUT_SECONDS:-$EXISTING_ANALYSIS_TIMEOUT_SECONDS}"
+ANALYSIS_DAILY_CALL_LIMIT="${CODEX_FLOW_ANALYSIS_DAILY_CALL_LIMIT:-$EXISTING_ANALYSIS_DAILY_CALL_LIMIT}"
 UI_LANGUAGE="auto"
 if [[ -f "$POLICY" ]]; then UI_LANGUAGE="$(python3 "$LOCALIZATION" --policy "$POLICY" --configured 2>/dev/null || echo auto)"; fi
 UI_LANGUAGE="$(python3 "$LOCALIZATION" --normalize "$UI_LANGUAGE")"
@@ -156,11 +171,11 @@ case "$ROUTING_MODE" in adaptive|direct|delegate) ;; *) echo "CODEX_FLOW_ROUTING
 case "$REVIEW_MODIFIER" in auto|standard|strict) ;; *) echo "CODEX_FLOW_REVIEW_MODIFIER must be auto, standard, or strict" >&2; exit 2 ;; esac
 case "$FANOUT_MODIFIER" in auto|conservative|aggressive) ;; *) echo "CODEX_FLOW_FANOUT_MODIFIER must be auto, conservative, or aggressive" >&2; exit 2 ;; esac
 for effort in "$PARENT_MIN_EFFORT" "$PARENT_ROUTINE_EFFORT" "$PARENT_COMPLEX_EFFORT" "$PARENT_CRITICAL_EFFORT" "$WORKER_MIN_EFFORT" "$WORKER_ROUTINE_EFFORT" "$WORKER_COMPLEX_EFFORT" "$WORKER_CRITICAL_EFFORT"; do
-  case "$effort" in high|xhigh|max) ;; *) echo "reasoning efforts must be high, xhigh, or max" >&2; exit 2 ;; esac
+  case "$effort" in high|xhigh|max|ultra) ;; *) echo "reasoning efforts must be high, xhigh, max, or ultra" >&2; exit 2 ;; esac
 done
 case "$ROLLOUT_MODE" in legacy|shadow|adaptive) ;; *) echo "CODEX_FLOW_REASONING_ROLLOUT_MODE must be legacy, shadow, or adaptive" >&2; exit 2 ;; esac
 for effort in "$ROLLOUT_MINIMUM" "$ROLLOUT_ROUTINE" "$ROLLOUT_COMPLEX" "$ROLLOUT_CRITICAL"; do
-  case "$effort" in high|xhigh|max) ;; *) echo "reasoning rollout efforts must be high, xhigh, or max" >&2; exit 2 ;; esac
+  case "$effort" in high|xhigh|max|ultra) ;; *) echo "reasoning rollout efforts must be high, xhigh, max, or ultra" >&2; exit 2 ;; esac
 done
 case "$TELEMETRY_ENABLED" in true|false) ;; *) echo "CODEX_FLOW_TELEMETRY_ENABLED must be true or false" >&2; exit 2 ;; esac
 case "$TELEMETRY_NOTIFICATIONS" in true|false) ;; *) echo "CODEX_FLOW_TELEMETRY_NOTIFICATIONS must be true or false" >&2; exit 2 ;; esac
@@ -173,6 +188,11 @@ case "$UPDATE_NOTIFY_CLI" in true|false) ;; *) echo "CODEX_FLOW_UPDATE_NOTIFY_CL
 case "$UPDATE_NOTIFY_APP" in true|false) ;; *) echo "CODEX_FLOW_UPDATE_NOTIFY_APP must be true or false" >&2; exit 2 ;; esac
 case "$UPDATE_AUTO_INSTALL" in true|false) ;; *) echo "CODEX_FLOW_UPDATE_AUTO_INSTALL must be true or false" >&2; exit 2 ;; esac
 [[ "$UPDATE_INTERVAL" =~ ^[1-9][0-9]*$ ]] || { echo "CODEX_FLOW_UPDATE_CHECK_INTERVAL_HOURS must be a positive integer" >&2; exit 2; }
+case "$ANALYSIS_ENABLED" in true|false) ;; *) echo "CODEX_FLOW_ANALYSIS_ENABLED must be true or false" >&2; exit 2 ;; esac
+case "$ANALYSIS_AUTO_EXTRACT" in true|false) ;; *) echo "CODEX_FLOW_ANALYSIS_AUTO_EXTRACT must be true or false" >&2; exit 2 ;; esac
+[[ -n "$ANALYSIS_MODEL" && "$ANALYSIS_MODEL" != *$'\n'* && "$ANALYSIS_MODEL" != *$'\r'* ]] || { echo "CODEX_FLOW_ANALYSIS_MODEL must be a non-empty single-line value" >&2; exit 2; }
+[[ "$ANALYSIS_TIMEOUT_SECONDS" =~ ^[1-9][0-9]*$ ]] || { echo "CODEX_FLOW_ANALYSIS_TIMEOUT_SECONDS must be a positive integer" >&2; exit 2; }
+[[ "$ANALYSIS_DAILY_CALL_LIMIT" =~ ^[0-9]+$ ]] || { echo "CODEX_FLOW_ANALYSIS_DAILY_CALL_LIMIT must be a non-negative integer" >&2; exit 2; }
 [[ -n "$WORKER_MODEL_PROVIDER" && "$WORKER_MODEL_PROVIDER" != *$'\n'* && "$WORKER_MODEL_PROVIDER" != *$'\r'* ]] || { echo "CODEX_FLOW_WORKER_MODEL_PROVIDER must be a non-empty single-line value" >&2; exit 2; }
 
 mkdir -p "$CODEX_HOME/agents" "$CODEX_HOME/skills/flow-pilot" "$STATE_DIR" "$STATE_DIR/state" "$STATE_DIR/versions" "$BIN_DIR"
@@ -273,6 +293,13 @@ check_interval_hours = $UPDATE_INTERVAL
 notify_cli = $UPDATE_NOTIFY_CLI
 notify_app = $UPDATE_NOTIFY_APP
 auto_install = $UPDATE_AUTO_INSTALL
+
+[analysis]
+enabled = $ANALYSIS_ENABLED
+auto_extract = $ANALYSIS_AUTO_EXTRACT
+model = "$ANALYSIS_MODEL"
+timeout_seconds = $ANALYSIS_TIMEOUT_SECONDS
+daily_call_limit = $ANALYSIS_DAILY_CALL_LIMIT
 EOF
 
 cp "$ROOT_DIR/templates/agents/worker-explorer.toml" "$CODEX_HOME/agents/worker-explorer.toml"
@@ -292,15 +319,16 @@ printf '%s\n' "$BIN_DIR" > "$STATE_DIR/bin_dir"
 cp "$DEFAULTS" "$STATE_DIR/defaults.toml"
 cp "$ROOT_DIR/bin/codex-flow" "$BIN_DIR/codex-flow"; chmod +x "$BIN_DIR/codex-flow"
 cp "$ROOT_DIR/bin/codex-flow-mcp" "$BIN_DIR/codex-flow-mcp"; chmod +x "$BIN_DIR/codex-flow-mcp"
-for file in updater.py update_runtime_config.py telemetry.py manage-hooks.py manage-instructions.py menu.py localization.py ui.py pets.py doctor.py strategy_runtime.py; do cp "$ROOT_DIR/scripts/$file" "$STATE_DIR/$file"; done
+for file in policy_io.py updater.py update_runtime_config.py telemetry.py manage-hooks.py manage-instructions.py menu.py localization.py ui.py pets.py doctor.py strategy_runtime.py analysis.py; do cp "$ROOT_DIR/scripts/$file" "$STATE_DIR/$file"; done
 cp "$ROOT_DIR/templates/flow-pilot-instructions.md" "$STATE_DIR/flow-pilot-instructions.md"
-rm -rf "$STATE_DIR/strategies" "$STATE_DIR/telemetry_core"
+rm -rf "$STATE_DIR/strategies" "$STATE_DIR/telemetry_core" "$STATE_DIR/analysis_core"
 cp -r "$ROOT_DIR/scripts/strategies" "$STATE_DIR/strategies"
 cp -r "$ROOT_DIR/scripts/telemetry_core" "$STATE_DIR/telemetry_core"
+cp -r "$ROOT_DIR/scripts/analysis_core" "$STATE_DIR/analysis_core"
 rm -rf "$STATE_DIR/pet_presets"
 cp -r "$ROOT_DIR/scripts/pet_presets" "$STATE_DIR/pet_presets"
 python3 "$STATE_DIR/pets.py" --home "$CODEX_HOME" seed
-chmod +x "$STATE_DIR/updater.py" "$STATE_DIR/telemetry.py" "$STATE_DIR/manage-hooks.py" "$STATE_DIR/manage-instructions.py" "$STATE_DIR/menu.py" "$STATE_DIR/localization.py" "$STATE_DIR/ui.py" "$STATE_DIR/pets.py" "$STATE_DIR/doctor.py" "$STATE_DIR/strategy_runtime.py"
+chmod +x "$STATE_DIR/updater.py" "$STATE_DIR/telemetry.py" "$STATE_DIR/manage-hooks.py" "$STATE_DIR/manage-instructions.py" "$STATE_DIR/menu.py" "$STATE_DIR/localization.py" "$STATE_DIR/ui.py" "$STATE_DIR/pets.py" "$STATE_DIR/doctor.py" "$STATE_DIR/strategy_runtime.py" "$STATE_DIR/analysis.py"
 
 if [[ "$TELEMETRY_ENABLED" == "true" ]]; then python3 "$STATE_DIR/manage-hooks.py" install --hooks "$HOOKS" --script "$STATE_DIR/telemetry.py"; else python3 "$STATE_DIR/manage-hooks.py" uninstall --hooks "$HOOKS"; fi
 

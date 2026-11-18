@@ -8,6 +8,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
     var windowController: OverlayWindowController!
     var watcher: TelemetryWatcher!
     var ipcServer: IPCService.Server!
+    var liveAnalysisCoordinator: LiveConversationAnalysisCoordinator?
 
     init(instanceLock: FlowPilotInstanceLock) {
         self.instanceLock = instanceLock
@@ -23,6 +24,16 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         windowController = OverlayWindowController(state: state)
         watcher = TelemetryWatcher(state: state)
         ipcServer = IPCService.Server(state: state)
+        if let runtime = AnalysisScriptClient.discoverRuntime() {
+            let coordinator = LiveConversationAnalysisCoordinator(
+                state: state,
+                codexHome: runtime.codexHome,
+                python: runtime.python,
+                analysisScript: runtime.analysisScript
+            )
+            liveAnalysisCoordinator = coordinator
+            coordinator.start()
+        }
 
         // The singleton lock is acquired before NSApplication starts.  If the
         // IPC endpoint cannot be established, terminate through the normal
@@ -38,6 +49,8 @@ class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func applicationWillTerminate(_ notification: Notification) {
+        liveAnalysisCoordinator?.stop()
+        state?.analysisService?.stop()
         watcher?.stopWatching()
         ipcServer?.stop()
         // Release only after IPC shutdown has been requested.  Keeping the

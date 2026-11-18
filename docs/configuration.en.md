@@ -78,6 +78,21 @@ summary = true
 notifications = false
 retention_days = 30
 source = "hooks+app-server"
+
+[update]
+channel = "stable"
+check = true
+check_interval_hours = 24
+notify_cli = true
+notify_app = true
+auto_install = true
+
+[analysis]
+enabled = true
+auto_extract = false
+model = "auto"
+timeout_seconds = 90
+daily_call_limit = 60
 ```
 
 The asymmetric reasoning defaults are deliberate: the expensive high-capability Parent handles architecture and semantic decisions, while the much cheaper Worker absorbs deeper exploration, implementation, debugging, verification, and repair loops.
@@ -516,6 +531,11 @@ planned_worker_count
 | `CODEX_FLOW_TELEMETRY_ENABLED` | `true` | Telemetry toggle |
 | `CODEX_FLOW_TELEMETRY_NOTIFICATIONS` | `false` | Notification toggle |
 | `CODEX_FLOW_TELEMETRY_RETENTION_DAYS` | `30` | Telemetry retention |
+| `CODEX_FLOW_ANALYSIS_ENABLED` | `true` | Conversation analysis toggle |
+| `CODEX_FLOW_ANALYSIS_AUTO_EXTRACT` | `false` | Background auto-extract polling (`false` runs on demand) |
+| `CODEX_FLOW_ANALYSIS_MODEL` | `auto` | Analysis model (`auto` follows `[worker].resolved_model`) |
+| `CODEX_FLOW_ANALYSIS_TIMEOUT_SECONDS` | `90` | Per-job analysis timeout (seconds) |
+| `CODEX_FLOW_ANALYSIS_DAILY_CALL_LIMIT` | `60` | Daily call budget (`0` for unlimited) |
 | `CODEX_FLOW_LANGUAGE` | `auto` | UI language override |
 | `CODEX_FLOW_BIN_DIR` | `~/.local/bin` | CLI install directory |
 

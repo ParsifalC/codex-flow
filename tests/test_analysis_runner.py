@@ -245,6 +245,37 @@ class RunnerTests(unittest.TestCase):
         self.assertEqual([turn["requirement"]["status"] for turn in status["turns"]], ["succeeded"])
         self.assertEqual(status["usage"]["total_calls"], 2)
 
+        pause_res = subprocess.run([sys.executable, str(script), "pause", "--state-dir", str(state)], capture_output=True, text=True)
+        self.assertEqual(pause_res.returncode, 0, pause_res.stderr)
+        self.assertTrue(json.loads(pause_res.stdout)["paused"])
+        resume_res = subprocess.run([sys.executable, str(script), "resume", "--state-dir", str(state)], capture_output=True, text=True)
+        self.assertEqual(resume_res.returncode, 0, resume_res.stderr)
+        self.assertFalse(json.loads(resume_res.stdout)["paused"])
+
+        codex_home = self.root / "codex-home"
+        codex_home.mkdir()
+        install_res = subprocess.run(
+            [
+                sys.executable,
+                str(script),
+                "install-skill",
+                "--codex-home",
+                str(codex_home),
+                "--name",
+                "Edited Skill",
+                "--description",
+                "custom desc",
+                "--stdin-markdown",
+            ],
+            input="# Body Step\n\nVerify tests.\n",
+            capture_output=True,
+            text=True,
+        )
+        self.assertEqual(install_res.returncode, 0, install_res.stderr)
+        installed_payload = json.loads(install_res.stdout)
+        self.assertEqual(installed_payload["name"], "edited-skill")
+        self.assertTrue((codex_home / "skills" / "edited-skill" / "SKILL.md").is_file())
+
 
 if __name__ == "__main__":
     unittest.main()

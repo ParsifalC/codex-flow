@@ -69,6 +69,11 @@ $DefaultMaxRepairs = Get-TomlValue $defaultsText 'runtime' 'max_repair_cycles'
 $DefaultTelemetryEnabled = Get-TomlValue $defaultsText 'telemetry' 'enabled'
 $DefaultTelemetryNotifications = Get-TomlValue $defaultsText 'telemetry' 'notifications'
 $DefaultTelemetryRetentionDays = Get-TomlValue $defaultsText 'telemetry' 'retention_days'
+$DefaultAnalysisEnabled = Get-TomlValue $defaultsText 'analysis' 'enabled'
+$DefaultAnalysisAutoExtract = Get-TomlValue $defaultsText 'analysis' 'auto_extract'
+$DefaultAnalysisModel = Get-TomlValue $defaultsText 'analysis' 'model'
+$DefaultAnalysisTimeoutSeconds = Get-TomlValue $defaultsText 'analysis' 'timeout_seconds'
+$DefaultAnalysisDailyCallLimit = Get-TomlValue $defaultsText 'analysis' 'daily_call_limit'
 
 $ExistingStrategyEnabled = Existing-OrDefault $existingText 'strategy' 'enabled' $DefaultStrategyEnabled
 $ExistingStrategy = Existing-OrDefault $existingText 'strategy' 'profile' $DefaultStrategy
@@ -104,6 +109,11 @@ $ExistingUpdateInterval = Existing-OrDefault $existingText 'update' 'check_inter
 $ExistingUpdateNotifyCli = Existing-OrDefault $existingText 'update' 'notify_cli' 'true'
 $ExistingUpdateNotifyApp = Existing-OrDefault $existingText 'update' 'notify_app' 'true'
 $ExistingUpdateAutoInstall = Existing-OrDefault $existingText 'update' 'auto_install' 'true'
+$ExistingAnalysisEnabled = Existing-OrDefault $existingText 'analysis' 'enabled' $DefaultAnalysisEnabled
+$ExistingAnalysisAutoExtract = Existing-OrDefault $existingText 'analysis' 'auto_extract' $DefaultAnalysisAutoExtract
+$ExistingAnalysisModel = Existing-OrDefault $existingText 'analysis' 'model' $DefaultAnalysisModel
+$ExistingAnalysisTimeoutSeconds = Existing-OrDefault $existingText 'analysis' 'timeout_seconds' $DefaultAnalysisTimeoutSeconds
+$ExistingAnalysisDailyCallLimit = Existing-OrDefault $existingText 'analysis' 'daily_call_limit' $DefaultAnalysisDailyCallLimit
 
 $StrategyEnabled = if ($env:CODEX_FLOW_STRATEGY_ENABLED) { $env:CODEX_FLOW_STRATEGY_ENABLED } else { $ExistingStrategyEnabled }
 $StrategyProfile = if ($env:CODEX_FLOW_STRATEGY) { $env:CODEX_FLOW_STRATEGY } else { $ExistingStrategy }
@@ -140,6 +150,11 @@ $UpdateInterval = if ($env:CODEX_FLOW_UPDATE_CHECK_INTERVAL_HOURS) { $env:CODEX_
 $UpdateNotifyCli = if ($env:CODEX_FLOW_UPDATE_NOTIFY_CLI) { $env:CODEX_FLOW_UPDATE_NOTIFY_CLI } else { $ExistingUpdateNotifyCli }
 $UpdateNotifyApp = if ($env:CODEX_FLOW_UPDATE_NOTIFY_APP) { $env:CODEX_FLOW_UPDATE_NOTIFY_APP } else { $ExistingUpdateNotifyApp }
 $UpdateAutoInstall = if ($env:CODEX_FLOW_UPDATE_AUTO_INSTALL) { $env:CODEX_FLOW_UPDATE_AUTO_INSTALL } else { $ExistingUpdateAutoInstall }
+$AnalysisEnabled = if ($env:CODEX_FLOW_ANALYSIS_ENABLED) { $env:CODEX_FLOW_ANALYSIS_ENABLED } else { $ExistingAnalysisEnabled }
+$AnalysisAutoExtract = if ($env:CODEX_FLOW_ANALYSIS_AUTO_EXTRACT) { $env:CODEX_FLOW_ANALYSIS_AUTO_EXTRACT } else { $ExistingAnalysisAutoExtract }
+$AnalysisModel = if ($env:CODEX_FLOW_ANALYSIS_MODEL) { $env:CODEX_FLOW_ANALYSIS_MODEL } else { $ExistingAnalysisModel }
+$AnalysisTimeoutSeconds = if ($env:CODEX_FLOW_ANALYSIS_TIMEOUT_SECONDS) { $env:CODEX_FLOW_ANALYSIS_TIMEOUT_SECONDS } else { $ExistingAnalysisTimeoutSeconds }
+$AnalysisDailyCallLimit = if ($env:CODEX_FLOW_ANALYSIS_DAILY_CALL_LIMIT) { $env:CODEX_FLOW_ANALYSIS_DAILY_CALL_LIMIT } else { $ExistingAnalysisDailyCallLimit }
 $UiLanguage = 'auto'
 if (Test-Path $Policy) {
     try { $UiLanguage = (& python3 $Localization --policy $Policy --configured 2>$null | Out-String).Trim() } catch { $UiLanguage = 'auto' }
@@ -152,11 +167,11 @@ if ($RoutingMode -notin @('adaptive','direct','delegate')) { throw 'CODEX_FLOW_R
 if ($ReviewModifier -notin @('auto','standard','strict')) { throw 'CODEX_FLOW_REVIEW_MODIFIER must be auto, standard, or strict' }
 if ($FanoutModifier -notin @('auto','conservative','aggressive')) { throw 'CODEX_FLOW_FANOUT_MODIFIER must be auto, conservative, or aggressive' }
 foreach ($effort in @($ParentMinEffort,$ParentRoutineEffort,$ParentComplexEffort,$ParentCriticalEffort,$WorkerMinEffort,$WorkerRoutineEffort,$WorkerComplexEffort,$WorkerCriticalEffort)) {
-    if ($effort -notin @('high','xhigh','max')) { throw 'reasoning efforts must be high, xhigh, or max' }
+    if ($effort -notin @('high','xhigh','max','ultra')) { throw 'reasoning efforts must be high, xhigh, max, or ultra' }
 }
 if ($RolloutMode -notin @('legacy','shadow','adaptive')) { throw 'CODEX_FLOW_REASONING_ROLLOUT_MODE must be legacy, shadow, or adaptive' }
 foreach ($effort in @($RolloutMinimum,$RolloutRoutine,$RolloutComplex,$RolloutCritical)) {
-    if ($effort -notin @('high','xhigh','max')) { throw 'reasoning rollout efforts must be high, xhigh, or max' }
+    if ($effort -notin @('high','xhigh','max','ultra')) { throw 'reasoning rollout efforts must be high, xhigh, max, or ultra' }
 }
 if ($MaxThreads -notmatch '^[1-9][0-9]*$') { throw 'CODEX_FLOW_MAX_THREADS must be a positive integer' }
 if ($MaxRepairs -notmatch '^[0-9]+$') { throw 'CODEX_FLOW_MAX_REPAIR_CYCLES must be a non-negative integer' }
@@ -170,6 +185,11 @@ if ($UpdateNotifyApp -notin @('true','false')) { throw 'CODEX_FLOW_UPDATE_NOTIFY
 if ($UpdateAutoInstall -notin @('true','false')) { throw 'CODEX_FLOW_UPDATE_AUTO_INSTALL must be true or false' }
 if ($UpdateInterval -notmatch '^[1-9][0-9]*$') { throw 'CODEX_FLOW_UPDATE_CHECK_INTERVAL_HOURS must be a positive integer' }
 if ([string]::IsNullOrWhiteSpace($WorkerModelProvider) -or $WorkerModelProvider -match '[\r\n]') { throw 'CODEX_FLOW_WORKER_MODEL_PROVIDER must be a non-empty single-line value' }
+if ($AnalysisEnabled -notin @('true','false')) { throw 'CODEX_FLOW_ANALYSIS_ENABLED must be true or false' }
+if ($AnalysisAutoExtract -notin @('true','false')) { throw 'CODEX_FLOW_ANALYSIS_AUTO_EXTRACT must be true or false' }
+if ([string]::IsNullOrWhiteSpace($AnalysisModel) -or $AnalysisModel -match '[\r\n]') { throw 'CODEX_FLOW_ANALYSIS_MODEL must be a non-empty single-line value' }
+if ($AnalysisTimeoutSeconds -notmatch '^[1-9][0-9]*$') { throw 'CODEX_FLOW_ANALYSIS_TIMEOUT_SECONDS must be a positive integer' }
+if ($AnalysisDailyCallLimit -notmatch '^[0-9]+$') { throw 'CODEX_FLOW_ANALYSIS_DAILY_CALL_LIMIT must be a non-negative integer' }
 
 New-Item -ItemType Directory -Force -Path (Join-Path $CodexHome 'agents'),(Join-Path $CodexHome 'skills/flow-pilot'),$StateDir,(Join-Path $StateDir 'state'),(Join-Path $StateDir 'versions'),$BinDir | Out-Null
 $InstructionHelper = Join-Path $StateDir 'manage-instructions.py'
@@ -268,6 +288,13 @@ check_interval_hours = $UpdateInterval
 notify_cli = $UpdateNotifyCli
 notify_app = $UpdateNotifyApp
 auto_install = $UpdateAutoInstall
+
+[analysis]
+enabled = $AnalysisEnabled
+auto_extract = $AnalysisAutoExtract
+model = "$AnalysisModel"
+timeout_seconds = $AnalysisTimeoutSeconds
+daily_call_limit = $AnalysisDailyCallLimit
 "@
 Write-Utf8NoBom $Policy $PolicyText
 
@@ -284,12 +311,14 @@ Write-Utf8NoBom (Join-Path $StateDir 'source') $RootDir
 Write-Utf8NoBom (Join-Path $StateDir 'version') $Version
 Write-Utf8NoBom $BinDirState $BinDir
 Copy-Item $Defaults (Join-Path $StateDir 'defaults.toml') -Force
-foreach ($name in @('updater.py','update_runtime_config.py','telemetry.py','manage-hooks.py','manage-instructions.py','menu.py','localization.py','ui.py','pets.py','doctor.py','strategy_runtime.py')) { Copy-Item (Join-Path $RootDir "scripts/$name") (Join-Path $StateDir $name) -Force }
+foreach ($name in @('policy_io.py','updater.py','update_runtime_config.py','telemetry.py','manage-hooks.py','manage-instructions.py','menu.py','localization.py','ui.py','pets.py','doctor.py','strategy_runtime.py','analysis.py')) { Copy-Item (Join-Path $RootDir "scripts/$name") (Join-Path $StateDir $name) -Force }
 Copy-Item (Join-Path $RootDir 'templates/flow-pilot-instructions.md') (Join-Path $StateDir 'flow-pilot-instructions.md') -Force
 Remove-Item (Join-Path $StateDir 'strategies') -Recurse -Force -ErrorAction SilentlyContinue
 Remove-Item (Join-Path $StateDir 'telemetry_core') -Recurse -Force -ErrorAction SilentlyContinue
+Remove-Item (Join-Path $StateDir 'analysis_core') -Recurse -Force -ErrorAction SilentlyContinue
 Copy-Item (Join-Path $RootDir 'scripts/strategies') (Join-Path $StateDir 'strategies') -Recurse -Force
 Copy-Item (Join-Path $RootDir 'scripts/telemetry_core') (Join-Path $StateDir 'telemetry_core') -Recurse -Force
+Copy-Item (Join-Path $RootDir 'scripts/analysis_core') (Join-Path $StateDir 'analysis_core') -Recurse -Force
 Remove-Item (Join-Path $StateDir 'pet_presets') -Recurse -Force -ErrorAction SilentlyContinue
 Copy-Item (Join-Path $RootDir 'scripts/pet_presets') (Join-Path $StateDir 'pet_presets') -Recurse -Force
 & python3 (Join-Path $StateDir 'pets.py') --home $CodexHome seed

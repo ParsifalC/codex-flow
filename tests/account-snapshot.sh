@@ -179,6 +179,43 @@ struct AccountSnapshotFixtureTest {
         precondition(missing.resetCreditCount == nil)
         precondition(missing.resetCredits.isEmpty)
         precondition(missing.isEmpty)
+
+        let protocolV2 = try AccountSnapshotService.parse(
+            accountResponse: [
+                "account": [
+                    "type": "chatgpt",
+                    "email": "ws@example.com",
+                    "planType": "promax",
+                    "workspaceName": "Research Lab"
+                ],
+                "workspaceRouting": ["chatgptAccountId": "acct-routing-999"],
+                "requiresOpenaiAuth": false
+            ],
+            limitsResponse: [
+                "accountId": "acct-limits-fallback",
+                "ordinaryUsageAllowed": true,
+                "rateLimitsByLimitId": ["codex": ["planType": "promax"]]
+            ],
+            now: Date(timeIntervalSince1970: 1)
+        )
+        precondition(protocolV2.accountId == "acct-routing-999")
+        precondition(protocolV2.workspaceName == "Research Lab")
+        precondition(protocolV2.ordinaryUsageAllowed == true)
+        precondition(protocolV2.planType == "promax")
+
+        let limitsAccountOnly = try AccountSnapshotService.parse(
+            accountResponse: [
+                "account": ["type": "chatgpt", "email": "ws@example.com", "planType": "sci_plus"]
+            ],
+            limitsResponse: [
+                "accountId": "acct-limits-only",
+                "ordinaryUsageAllowed": false
+            ],
+            now: Date(timeIntervalSince1970: 1)
+        )
+        precondition(limitsAccountOnly.accountId == "acct-limits-only")
+        precondition(limitsAccountOnly.ordinaryUsageAllowed == false)
+        precondition(limitsAccountOnly.planType == "sci_plus")
         print("account snapshot fixture test passed")
     }
 }

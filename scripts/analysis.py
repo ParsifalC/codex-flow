@@ -13,7 +13,12 @@ SCRIPT_DIR = Path(__file__).resolve().parent
 if str(SCRIPT_DIR) not in sys.path:
     sys.path.insert(0, str(SCRIPT_DIR))
 
-from analysis_core.service import AnalysisError, AnalysisService
+from analysis_core.service import (
+    AnalysisError,
+    AnalysisService,
+    analysis_usage_summary,
+    resolve_session_context,
+)
 
 
 def _base(parser: argparse.ArgumentParser) -> None:
@@ -21,7 +26,7 @@ def _base(parser: argparse.ArgumentParser) -> None:
 
 
 def build_parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(description="Independent conversation analysis preview")
+    parser = argparse.ArgumentParser(description="Conversation analysis backend")
     commands = parser.add_subparsers(dest="command", required=True)
 
     configure = commands.add_parser("configure")
@@ -34,8 +39,11 @@ def build_parser() -> argparse.ArgumentParser:
     configure.add_argument("--timeout", type=float, default=90.0)
     configure.add_argument("--max-attempts", type=int, default=2)
     configure.add_argument("--max-context-chars", type=int, default=32000)
+    configure.add_argument("--auto-extract", dest="auto_extract", action="store_true", default=None)
+    configure.add_argument("--no-auto-extract", dest="auto_extract", action="store_false")
+    configure.add_argument("--daily-call-limit", type=int, default=0)
 
-    for name in ("sync", "status", "disable"):
+    for name in ("sync", "status", "disable", "pause", "resume"):
         command = commands.add_parser(name)
         _base(command)
 
@@ -60,6 +68,23 @@ def build_parser() -> argparse.ArgumentParser:
     _base(retry)
     retry.add_argument("--job-id", required=True)
 
+    install_skill = commands.add_parser("install-skill")
+    install_skill.add_argument("--state-dir", type=Path)
+    install_skill.add_argument("--turn-id")
+    install_skill.add_argument("--codex-home", type=Path)
+    install_skill.add_argument("--name")
+    install_skill.add_argument("--description")
+    install_skill.add_argument("--stdin-markdown", action="store_true")
+
+    usage_summary_cmd = commands.add_parser("usage-summary")
+    usage_summary_cmd.add_argument("--analysis-root", type=Path)
+    usage_summary_cmd.add_argument("--codex-home", type=Path)
+
+    resolve_cmd = commands.add_parser("resolve-session")
+    resolve_cmd.add_argument("--session-id", required=True)
+    resolve_cmd.add_argument("--codex-home", type=Path)
+    resolve_cmd.add_argument("--defaults", type=Path)
+
     return parser
 
 
@@ -68,6 +93,44 @@ def _emit(value: Any) -> None:
 
 
 def run(args: argparse.Namespace) -> Dict[str, Any]:
+    if args.command == "usage-summary":
+        return analysis_usage_summary(args.analysis_root, codex_home=args.codex_home)
+    if args.command == "resolve-session":
+        return resolve_session_context(
+            args.session_id,
+            codex_home=args.codex_home,
+            defaults_path=args.defaults,
+        )
+    if args.command == "install-skill":
+        markdown = sys.stdin.read() if args.stdin_markdown else None
+        if args.state_dir is not None:
+            service = AnalysisService(args.state_dir)
+            try:
+                return service.install_skill(
+                    args.turn_id,
+                    name=args.name,
+                    description=args.description,
+                    markdown=markdown,
+                    codex_home=args.codex_home,
+                )
+            finally:
+                service.close()
+        if markdown is None:
+            raise AnalysisError("state_dir_or_markdown_required")
+        import tempfile
+        with tempfile.TemporaryDirectory() as tmp:
+            service = AnalysisService(Path(tmp))
+            try:
+                return service.install_skill(
+                    args.turn_id,
+                    name=args.name,
+                    description=args.description,
+                    markdown=markdown,
+                    codex_home=args.codex_home,
+                )
+            finally:
+                service.close()
+
     if args.command == "configure":
         service = AnalysisService.configure(
             args.state_dir,
@@ -79,6 +142,8 @@ def run(args: argparse.Namespace) -> Dict[str, Any]:
             timeout=args.timeout,
             max_attempts=args.max_attempts,
             max_context_chars=args.max_context_chars,
+            auto_extract=True if args.auto_extract is None else bool(args.auto_extract),
+            daily_call_limit=max(0, int(args.daily_call_limit)),
         )
     else:
         service = AnalysisService(args.state_dir)
@@ -91,6 +156,10 @@ def run(args: argparse.Namespace) -> Dict[str, Any]:
             return service.store.snapshot()
         if args.command == "disable":
             return service.disable()
+        if args.command == "pause":
+            return service.pause()
+        if args.command == "resume":
+            return service.resume()
         if args.command == "work":
             service.work(once=args.once)
             return service.store.snapshot()

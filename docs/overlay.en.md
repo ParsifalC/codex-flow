@@ -195,3 +195,4 @@ enable activity events. See the [pet guide (Chinese)](pets.md) for format detail
 | **Right-Click Context Menu**| Quick access to View Switcher, Pin, Refresh, Terminal, and Quit |
 | **Click "Copy Summary"** | Copies formatted run card to system clipboard |
 | **Click "Console"** | Opens `codex-flow` interactive management menu in Terminal |
+| **Conversation Analysis GA & Skill Install** | `FlowPilot start` attaches `LiveConversationAnalysisCoordinator` by default: supports on-demand need/summary/skill extraction, one-click **Install to Codex Skills** (`~/.codex/skills/<slug>/SKILL.md`), hard queue pause + child termination in Privacy Mode, daily call limits, and separate Account usage reporting |

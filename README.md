@@ -8,7 +8,7 @@
 
 **智能、高效、自适应的 Codex 多 Agent 策略编排引擎**
 
-[![Version](https://img.shields.io/badge/version-2.1.15-blue.svg?style=flat-square)](VERSION)
+[![Version](https://img.shields.io/badge/version-2.2.0-blue.svg?style=flat-square)](VERSION)
 [![Homebrew](https://img.shields.io/badge/Homebrew-ParsifalC%2Ftap-orange.svg?style=flat-square&logo=homebrew)](https://github.com/ParsifalC/homebrew-tap)
 [![PyPI](https://img.shields.io/pypi/v/codex-flow.svg?style=flat-square&logo=pypi)](https://pypi.org/project/codex-flow/)
 [![Platform](https://img.shields.io/badge/platform-macOS%20%7C%20Linux%20%7C%20Windows-brightgreen.svg?style=flat-square)](#-快速安装)
@@ -219,7 +219,7 @@ codex-flow
 
 ```text
 ╭────────────────────────────────────────────────────────────────────╮
-│                  🚀 codex-flow 控制台 (v2.1.15)                  │
+│                  🚀 codex-flow 控制台 (v2.2.0)                   │
 │    FlowPilot 智能编排 · 确定性任务遥测 · 本地 Benchmark 验证     │
 ╰────────────────────────────────────────────────────────────────────╯
   [1] 🪟 macOS 原生悬浮窗 (overlay widget)
@@ -241,6 +241,7 @@ Overlay 子菜单支持直接启动、编译并启动、仅编译，以及运行
 codex-flow usage last
 codex-flow usage list --today
 codex-flow usage stats -d 30
+codex-flow analysis usage-summary
 codex-flow doctor
 codex-flow update
 ```
@@ -275,14 +276,26 @@ codex-flow update
 </div>
 
 - **🟢 灵动微胶囊 (Capsule)**：闲置时边缘半收起，呼吸光环显示任务状态与最新消耗。
-- **⚡️ 实时巡检 (Inspector)**：耗时 / Tokens / 费用、Quota 水位与 Agent 拓扑。
+- **⚡️ 实时巡检 (Inspector)**：耗时 / Tokens / 费用、Quota 水位与 Agent 拓扑；v2.2.0 起 Conversation Analysis 默认随 `FlowPilot start` 在线挂载（按需提炼真实需求、本轮摘要、更好 Prompt 与 **一键安装到 Codex Skills**，支持每日调用上限、隐私模式硬暂停与 Codex `0.169.0` 协议对齐）。
 - **📜 历史回溯 (History)**：跨项目任务时间线与详情回溯。
-- **📊 效能看板 (Analytics)**：7d/30d 缓存命中率、Worker 算力卸载比与模型/仓库分布。
+- **📊 效能看板 (Analytics)**：7d/30d 缓存命中率、Worker 算力卸载比与模型/仓库分布；`Account` 视图同步支持 Workspace 名称、`ordinaryUsageAllowed`、`promax/sci/sci_plus` 计划标签及独立的对话分析调用统计。
 
 ```bash
 codex-flow overlay start
 codex-flow overlay toggle
 ```
+
+---
+
+## 🗺️ v2.3.0 规划路线图
+
+- **Adaptive Intelligence 与 MCP 2.0**：结合历史遥测与任务画像自适应优化预算、路由与扩展 MCP 能力。
+- **Codex `0.169.0+` 深度协议协同**：
+  - `thread/goal/get` / `thread/goal/update` 与 FlowPilot 目标追踪对齐；
+  - 兼容 `multi_agent_v2` 与 `agent_message_board` 多 Agent 消息板遥测；
+  - 接入 `hooks/list` 在线实时校验 hook 信任状态，替代纯本地推测；
+  - 读取 `account/usage/read` 的 `dailyUsageBuckets` 与 `nativeUsageUsdMicros` 构建更精确的费用/消耗账本；
+  - 探索 `app-server` 守护连接复用、`thread/turns/list` + `thread/items/list` 增量分页拉取，以及 `model/list` 运行时动态模型能力发现。
 
 ---
 

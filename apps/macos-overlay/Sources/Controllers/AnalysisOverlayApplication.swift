@@ -15,6 +15,7 @@ private final class ConversationAnalysisPreviewAppDelegate: NSObject, NSApplicat
     func applicationDidFinishLaunching(_ notification: Notification) {
         let service = ConversationAnalysisService(configuration: configuration)
         let state = OverlayState()
+        state.isStandaloneAnalysisPreview = true
         self.state = state
         state.attachAnalysis(service)
         let controller = OverlayWindowController(state: state)

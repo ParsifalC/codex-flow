@@ -176,3 +176,4 @@ codex-flow pets use default
 | **右键上下文菜单** | 快速切换视图、Pin 锁定、刷新数据、打开终端或退出应用 |
 | **点击「复制摘要 (Copy Summary)」**| 格式化复制任务报告至系统剪贴板（带 Copied 动画反馈） |
 | **点击「控制台 (Console)」** | 快速在终端中唤起 `codex-flow` 交互式管理菜单 |
+| **实时对话分析与 Skill 一键安装** | `FlowPilot start` 默认挂载 `LiveConversationAnalysisCoordinator`：支持按需提炼真实需求/本轮摘要/Skill 草稿，点击「安装到 Codex Skills」即可原子写入 `~/.codex/skills/<slug>/SKILL.md`；开启隐私模式会硬暂停队列并终止子进程，`Account` 页独立展示分析调用计数 |

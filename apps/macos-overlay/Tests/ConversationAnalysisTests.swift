@@ -17,6 +17,7 @@ struct ConversationAnalysisTests {
         testRetryAndSkillJobIDsAreProjected()
         try testPrivacyGuardsActionsAndExport()
         try testLaunchConfigurationRequiresExplicitAbsolutePaths()
+        try testPausedAndDailyUsageDecodingAndLiveCurrentRunGuard()
         print("Conversation analysis projection and command guard tests passed")
     }
 
@@ -285,6 +286,41 @@ struct ConversationAnalysisTests {
         } catch {
             // Expected validation failure.
         }
+    }
+
+    private static func testPausedAndDailyUsageDecodingAndLiveCurrentRunGuard() throws {
+        let pausedRaw = snapshotJSON.replacingOccurrences(
+            of: "\"enabled\": true,",
+            with: "\"enabled\": true, \"paused\": true,"
+        ).replacingOccurrences(
+            of: "\"total_calls\": 4",
+            with: "\"total_calls\": 4, \"today_calls\": 3, \"daily_call_limit\": 60"
+        )
+        let pausedSnap = decode(pausedRaw)
+        precondition(pausedSnap.paused)
+        precondition(pausedSnap.usage?.todayCalls == 3)
+        precondition(pausedSnap.usage?.dailyCallLimit == 60)
+        var pausedProj = ConversationAnalysisProjection(snapshot: pausedSnap)
+        _ = pausedProj.select(turnID: "turn-2")
+        precondition(!pausedProj.canExtractSkill, "paused backend must block extraction actions")
+
+        let globalData = Data(#"{"sessions_count":2,"total_calls":11,"today_calls":5,"daily_call_limit":60}"#.utf8)
+        let global = try JSONDecoder().decode(AnalysisGlobalUsageSummary.self, from: globalData)
+        precondition(global.sessionsCount == 2 && global.todayCalls == 5 && global.dailyCallLimit == 60)
+
+        let suite = "analysis-live-guard-\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let state = OverlayState(readDefaults: defaults)
+        state.isLiveTelemetryCoordinatorAttached = true
+        var liveRun = decode(snapshotJSON).overlayRuns[0]
+        liveRun.sessionId = "live-session"
+        liveRun.turnId = "live-turn"
+        liveRun.status = "completed"
+        liveRun.finishedAtMs = 5000
+        state.update(run: liveRun, recovery: true)
+        waitUntil { state.latestRun?.turnId == "live-turn" }
+        precondition(state.currentTaskRun?.turnId == "live-turn")
     }
 
     private static func decode(_ string: String) -> AnalysisSnapshot {

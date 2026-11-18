@@ -8,7 +8,7 @@
 
 **Intelligent, Efficient, Adaptive Multi-Agent Strategy Orchestration for Codex**
 
-[![Version](https://img.shields.io/badge/version-2.1.15-blue.svg?style=flat-square)](VERSION)
+[![Version](https://img.shields.io/badge/version-2.2.0-blue.svg?style=flat-square)](VERSION)
 [![Homebrew](https://img.shields.io/badge/Homebrew-ParsifalC%2Ftap-orange.svg?style=flat-square&logo=homebrew)](https://github.com/ParsifalC/homebrew-tap)
 [![PyPI](https://img.shields.io/pypi/v/codex-flow.svg?style=flat-square&logo=pypi)](https://pypi.org/project/codex-flow/)
 [![Platform](https://img.shields.io/badge/platform-macOS%20%7C%20Linux%20%7C%20Windows-brightgreen.svg?style=flat-square)](#-quick-start)
@@ -217,7 +217,7 @@ The latest console also integrates Overlay build/start management, effective pol
 
 ```text
 ╭────────────────────────────────────────────────────────────────────╮
-│                  🚀 codex-flow Console (v2.1.15)                   │
+│                  🚀 codex-flow Console (v2.2.0)                   │
 │   FlowPilot orchestration · deterministic telemetry · validation   │
 ╰────────────────────────────────────────────────────────────────────╯
   [1] 🪟 macOS native floating widget (overlay widget)
@@ -239,6 +239,7 @@ The Overlay submenu can start the widget directly, build and start it, build onl
 codex-flow usage last
 codex-flow usage list --today
 codex-flow usage stats -d 30
+codex-flow analysis usage-summary
 codex-flow doctor
 codex-flow update
 ```
@@ -273,14 +274,26 @@ A **100% native SwiftUI + AppKit** frosted-glass dashboard for task lifecycle an
 </div>
 
 - **🟢 Micro Capsule**: edge docking with task state and latest usage.
-- **⚡️ Live Inspector**: time, token, cost, quota, and Agent topology.
+- **⚡️ Live Inspector**: time, token, cost, quota, and Agent topology. Starting in v2.2.0, Conversation Analysis GA integrates with live `FlowPilot start` for on-demand need/summary extraction, one-click **Install to Codex Skills**, daily call limits, hard privacy pause, and Codex `0.169.0` protocol alignment.
 - **📜 Task History**: cross-project timeline and drill-down.
-- **📊 Analytics**: 7d/30d cache efficiency, Worker offload, and model/project distribution.
+- **📊 Analytics**: 7d/30d cache efficiency, Worker offload, and model/project distribution. The Account tab also surfaces workspace names, `ordinaryUsageAllowed`, `promax/sci/sci_plus` plans, and separate analysis call counts.
 
 ```bash
 codex-flow overlay start
 codex-flow overlay toggle
 ```
+
+---
+
+## 🗺️ v2.3.0 Roadmap
+
+- **Adaptive Intelligence & MCP 2.0**: telemetry-informed adaptive budgets/routing and next-generation MCP integrations.
+- **Deeper Codex `0.169.0+` Protocol Capabilities**:
+  - `thread/goal/get` & `thread/goal/update` integration with FlowPilot goal tracking;
+  - `multi_agent_v2` & `agent_message_board` collaboration telemetry;
+  - Live `hooks/list` RPC cross-checking for hook trust diagnostics;
+  - Direct consumption of `account/usage/read` `dailyUsageBuckets` & `nativeUsageUsdMicros`;
+  - Reusable `app-server` daemon/proxy transport, paginated `thread/turns/list` + `thread/items/list` recovery, and live `model/list` catalog discovery.
 
 ---
 

@@ -35,6 +35,7 @@ public struct AnalysisSnapshot: Codable, Equatable {
     public var schemaVersion: Int
     public var sessionID: String?
     public var enabled: Bool
+    public var paused: Bool
     public var sourceError: AnalysisSourceError?
     public var updatedAtMS: Int64?
     public var source: AnalysisSourceCoverage?
@@ -45,6 +46,7 @@ public struct AnalysisSnapshot: Codable, Equatable {
         schemaVersion: Int = 1,
         sessionID: String? = nil,
         enabled: Bool = true,
+        paused: Bool = false,
         sourceError: AnalysisSourceError? = nil,
         updatedAtMS: Int64? = nil,
         source: AnalysisSourceCoverage? = nil,
@@ -54,6 +56,7 @@ public struct AnalysisSnapshot: Codable, Equatable {
         self.schemaVersion = schemaVersion
         self.sessionID = sessionID
         self.enabled = enabled
+        self.paused = paused
         self.sourceError = sourceError
         self.updatedAtMS = updatedAtMS
         self.source = source
@@ -65,6 +68,7 @@ public struct AnalysisSnapshot: Codable, Equatable {
         case schemaVersion = "schema_version"
         case sessionID = "session_id"
         case enabled
+        case paused
         case sourceError = "source_error"
         case updatedAtMS = "updated_at_ms"
         case source
@@ -77,6 +81,7 @@ public struct AnalysisSnapshot: Codable, Equatable {
         schemaVersion = try values.decodeIfPresent(Int.self, forKey: .schemaVersion) ?? 1
         sessionID = try values.decodeIfPresent(String.self, forKey: .sessionID)
         enabled = try values.decodeIfPresent(Bool.self, forKey: .enabled) ?? true
+        paused = try values.decodeIfPresent(Bool.self, forKey: .paused) ?? false
         sourceError = try values.decodeIfPresent(AnalysisSourceError.self, forKey: .sourceError)
         updatedAtMS = try values.decodeIfPresent(Int64.self, forKey: .updatedAtMS)
         source = try values.decodeIfPresent(AnalysisSourceCoverage.self, forKey: .source)
@@ -142,17 +147,23 @@ public struct AnalysisUsage: Codable, Equatable {
     public var summaryCalls: Int
     public var skillCalls: Int
     public var totalCalls: Int
+    public var todayCalls: Int?
+    public var dailyCallLimit: Int?
 
     public init(
         requirementCalls: Int = 0,
         summaryCalls: Int = 0,
         skillCalls: Int = 0,
-        totalCalls: Int = 0
+        totalCalls: Int = 0,
+        todayCalls: Int? = nil,
+        dailyCallLimit: Int? = nil
     ) {
         self.requirementCalls = requirementCalls
         self.summaryCalls = summaryCalls
         self.skillCalls = skillCalls
         self.totalCalls = totalCalls
+        self.todayCalls = todayCalls
+        self.dailyCallLimit = dailyCallLimit
     }
 
     private enum CodingKeys: String, CodingKey {
@@ -160,6 +171,8 @@ public struct AnalysisUsage: Codable, Equatable {
         case summaryCalls = "summary_calls"
         case skillCalls = "skill_calls"
         case totalCalls = "total_calls"
+        case todayCalls = "today_calls"
+        case dailyCallLimit = "daily_call_limit"
     }
 
     public init(from decoder: Decoder) throws {
@@ -169,6 +182,42 @@ public struct AnalysisUsage: Codable, Equatable {
         skillCalls = try values.decodeIfPresent(Int.self, forKey: .skillCalls) ?? 0
         totalCalls = try values.decodeIfPresent(Int.self, forKey: .totalCalls) ??
             requirementCalls + summaryCalls + skillCalls
+        todayCalls = try values.decodeIfPresent(Int.self, forKey: .todayCalls)
+        dailyCallLimit = try values.decodeIfPresent(Int.self, forKey: .dailyCallLimit)
+    }
+}
+
+public struct AnalysisGlobalUsageSummary: Codable, Equatable {
+    public var sessionsCount: Int
+    public var totalCalls: Int
+    public var todayCalls: Int
+    public var dailyCallLimit: Int
+
+    public init(
+        sessionsCount: Int = 0,
+        totalCalls: Int = 0,
+        todayCalls: Int = 0,
+        dailyCallLimit: Int = 0
+    ) {
+        self.sessionsCount = sessionsCount
+        self.totalCalls = totalCalls
+        self.todayCalls = todayCalls
+        self.dailyCallLimit = dailyCallLimit
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case sessionsCount = "sessions_count"
+        case totalCalls = "total_calls"
+        case todayCalls = "today_calls"
+        case dailyCallLimit = "daily_call_limit"
+    }
+
+    public init(from decoder: Decoder) throws {
+        let values = try decoder.container(keyedBy: CodingKeys.self)
+        sessionsCount = try values.decodeIfPresent(Int.self, forKey: .sessionsCount) ?? 0
+        totalCalls = try values.decodeIfPresent(Int.self, forKey: .totalCalls) ?? 0
+        todayCalls = try values.decodeIfPresent(Int.self, forKey: .todayCalls) ?? 0
+        dailyCallLimit = try values.decodeIfPresent(Int.self, forKey: .dailyCallLimit) ?? 0
     }
 }
 
@@ -460,7 +509,7 @@ public struct ConversationAnalysisProjection {
     }
 
     public var canExtractSkill: Bool {
-        !privacyMode && snapshot.enabled && selectedTurn != nil
+        !privacyMode && snapshot.enabled && !snapshot.paused && selectedTurn != nil
     }
 
     public var canExportSkill: Bool {

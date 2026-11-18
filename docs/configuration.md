@@ -78,6 +78,21 @@ summary = true
 notifications = false
 retention_days = 30
 source = "hooks+app-server"
+
+[update]
+channel = "stable"
+check = true
+check_interval_hours = 24
+notify_cli = true
+notify_app = true
+auto_install = true
+
+[analysis]
+enabled = true
+auto_extract = false
+model = "auto"
+timeout_seconds = 90
+daily_call_limit = 60
 ```
 
 这个默认值刻意采用 **低成本高能力 Parent + 更深推理 Worker** 的非对称分配：Parent 负责架构、根因、边界和验收，便宜得多的 Worker 承担长时间探索、实现、调试与验证循环。
@@ -557,6 +572,11 @@ planned_worker_count
 | `CODEX_FLOW_TELEMETRY_ENABLED` | `true` | Telemetry 开关 |
 | `CODEX_FLOW_TELEMETRY_NOTIFICATIONS` | `false` | 系统通知开关 |
 | `CODEX_FLOW_TELEMETRY_RETENTION_DAYS` | `30` | 遥测保留天数 |
+| `CODEX_FLOW_ANALYSIS_ENABLED` | `true` | 对话分析总开关 |
+| `CODEX_FLOW_ANALYSIS_AUTO_EXTRACT` | `false` | 后台自动轮询提炼（`false` 时按需触发） |
+| `CODEX_FLOW_ANALYSIS_MODEL` | `auto` | 对话分析模型（`auto` 跟随 `[worker].resolved_model`） |
+| `CODEX_FLOW_ANALYSIS_TIMEOUT_SECONDS` | `90` | 单次分析超时时间（秒） |
+| `CODEX_FLOW_ANALYSIS_DAILY_CALL_LIMIT` | `60` | 每日模型调用上限（`0` 为不限制） |
 | `CODEX_FLOW_LANGUAGE` | `auto` | UI 语言覆盖 |
 | `CODEX_FLOW_BIN_DIR` | `~/.local/bin` | CLI 安装目录 |
 

@@ -4,12 +4,21 @@ from __future__ import annotations
 
 import json
 import os
+import sys
 import tempfile
 import time
 import unicodedata
 from contextlib import contextmanager
 from pathlib import Path
 from typing import Any
+
+try:
+    import policy_io
+except ImportError:  # pragma: no cover
+    _scripts_dir = str(Path(__file__).resolve().parents[1])
+    if _scripts_dir not in sys.path:
+        sys.path.insert(0, _scripts_dir)
+    import policy_io
 
 CODEX_HOME = Path(os.environ.get("CODEX_HOME", Path.home() / ".codex"))
 STATE_ROOT = CODEX_HOME / "codex-flow" / "telemetry"
@@ -60,38 +69,11 @@ def pad_display(s: str, target_width: int, align: str = "left") -> str:
 
 def policy_value(section_name: str, key_name: str) -> str | None:
     """Read one simple TOML scalar without adding a Python-version dependency."""
-    path = CODEX_HOME / "codex-flow.toml"
-    try:
-        lines = path.read_text(encoding="utf-8").splitlines()
-    except (OSError, UnicodeError):
-        return None
-    section: str | None = None
-    for raw in lines:
-        line = raw.split("#", 1)[0].strip()
-        if not line:
-            continue
-        if line.startswith("[") and line.endswith("]"):
-            section = line[1:-1].strip()
-            continue
-        if section != section_name or "=" not in line:
-            continue
-        key, value = (part.strip() for part in line.split("=", 1))
-        if key != key_name:
-            continue
-        return value.strip().strip('"')
-    return None
+    return policy_io.read_section_value(CODEX_HOME / "codex-flow.toml", section_name, key_name)
 
 
 def policy_bool(section_name: str, key_name: str, default: bool) -> bool:
-    value = policy_value(section_name, key_name)
-    if value is None:
-        return default
-    normalized = value.lower()
-    if normalized == "true":
-        return True
-    if normalized == "false":
-        return False
-    return default
+    return policy_io.parse_bool_scalar(policy_value(section_name, key_name), default)
 
 
 def policy_int(section_name: str, key_name: str, default: int) -> int:

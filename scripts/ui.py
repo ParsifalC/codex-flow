@@ -4,9 +4,14 @@ from __future__ import annotations
 
 import argparse
 import os
-import re
+import sys
 from pathlib import Path
 
+_SCRIPTS_DIR = str(Path(__file__).resolve().parent)
+if _SCRIPTS_DIR not in sys.path:  # pragma: no cover
+    sys.path.insert(0, _SCRIPTS_DIR)
+
+import policy_io
 from localization import (
     configured_language,
     detect_system_language,
@@ -30,20 +35,8 @@ def display_width(text: str) -> int:
 
 
 def policy_value(section: str, key: str, default: str = "") -> str:
-    try:
-        text = POLICY.read_text(encoding="utf-8")
-    except OSError:
-        return default
-    m = re.search(rf"(?ms)^\[{re.escape(section)}\]\s*\n(.*?)(?=^\[[^\n]+\]\s*$|\Z)", text)
-    if not m:
-        return default
-    k = re.search(rf"(?m)^\s*{re.escape(key)}\s*=\s*(.*?)\s*$", m.group(1))
-    if not k:
-        return default
-    value = re.sub(r"\s+#.*$", "", k.group(1)).strip()
-    if len(value) >= 2 and value[0] == value[-1] == '"':
-        value = value[1:-1]
-    return value or default
+    value = policy_io.read_section_value(POLICY, section, key)
+    return value if value else default
 
 
 def source_dir() -> Path | None:
@@ -183,6 +176,7 @@ def help_text(lang: str) -> int:
     pets install <来源>         安装 Petdex 或本地目录/ZIP 宠物
     pets list                   查看已安装宠物
     pets use <id|default>       切换宠物或恢复默认形象
+    analysis <subcommand>       运行或检查对话分析与 Skill 提炼后端
     update                      检查并安装 codex-flow 更新
     rollback                    回滚到上一个已安装的 codex-flow 版本
     doctor                      检查安装、策略运行时和遥测链路
@@ -229,6 +223,7 @@ Usage: codex-flow <command> [options]
     pets install <source>       Install a Petdex pet or local directory/ZIP
     pets list                   List installed pets
     pets use <id|default>       Select a pet or restore the default appearance
+    analysis <subcommand>       Inspect or run conversation analysis and skill extraction
     update                      Check and install codex-flow updates
     rollback                    Roll back to the previous codex-flow version
     doctor                      Verify installation, strategy runtime, and telemetry wiring

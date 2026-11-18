@@ -19,7 +19,7 @@ from pathlib import Path
 
 MODELS_URL = "https://developers.openai.com/api/docs/models"
 MODEL_URL = "https://developers.openai.com/api/docs/models/{model}"
-MODEL_RE = re.compile(r"gpt-(\d+)\.(\d+)-(sol|terra|luna)", re.I)
+MODEL_RE = re.compile(r"gpt-(\d+)(?:\.(\d+))?-(astra|sol|terra|luna)", re.I)
 
 
 @dataclass(frozen=True)
@@ -35,6 +35,7 @@ class ModelInfo:
     supports_xhigh: bool
     supports_max: bool
     supports_agent_tools: bool
+    supports_ultra: bool = False
 
     @property
     def family(self) -> tuple[int, int]:
@@ -109,8 +110,8 @@ def visible_text(raw: str) -> str:
 def discover_models(index_raw: str) -> list[str]:
     found: dict[str, tuple[int, int, str]] = {}
     for match in MODEL_RE.finditer(index_raw):
-        major, minor, tier = int(match.group(1)), int(match.group(2)), match.group(3).lower()
-        model = f"gpt-{major}.{minor}-{tier}"
+        major, minor, tier = int(match.group(1)), int(match.group(2) or 0), match.group(3).lower()
+        model = match.group(0).lower()
         found[model] = (major, minor, tier)
     return sorted(found)
 
@@ -119,7 +120,7 @@ def parse_model(model: str, raw: str) -> ModelInfo:
     m = MODEL_RE.fullmatch(model)
     if not m:
         raise ValueError(f"unsupported model id: {model}")
-    major, minor, tier = int(m.group(1)), int(m.group(2)), m.group(3).lower()
+    major, minor, tier = int(m.group(1)), int(m.group(2) or 0), m.group(3).lower()
     text = visible_text(raw)
 
     effort_match = re.search(
@@ -128,7 +129,7 @@ def parse_model(model: str, raw: str) -> ModelInfo:
         re.I,
     )
     effort_tokens = set(
-        re.findall(r"\b(?:none|low|medium|high|xhigh|max)\b", effort_match.group(1).lower())
+        re.findall(r"\b(?:none|low|medium|high|xhigh|max|ultra)\b", effort_match.group(1).lower())
         if effort_match
         else []
     )
@@ -159,7 +160,67 @@ def parse_model(model: str, raw: str) -> ModelInfo:
         supports_xhigh="xhigh" in effort_tokens,
         supports_max="max" in effort_tokens,
         supports_agent_tools=supports_agent_tools,
+        supports_ultra="ultra" in effort_tokens,
     )
+
+
+def parse_codex_catalog(raw_json: str) -> list[ModelInfo]:
+    """Parse models from `codex debug models` or `model/list` JSON payloads."""
+    payload = json.loads(raw_json)
+    if isinstance(payload, dict):
+        items = payload.get("models")
+        if items is None:
+            items = payload.get("data")
+    elif isinstance(payload, list):
+        items = payload
+    else:
+        items = None
+    if not isinstance(items, list):
+        raise ValueError("codex catalog JSON must contain a models or data list")
+
+    tier_synthetic_cost = {"luna": (1.0, 0.25, 2.0), "terra": (2.0, 0.5, 4.0), "sol": (5.0, 1.25, 15.0), "astra": (10.0, 2.5, 30.0)}
+    parsed: list[ModelInfo] = []
+    seen: set[str] = set()
+    for entry in items:
+        if not isinstance(entry, dict):
+            continue
+        visibility = str(entry.get("visibility") or "list").lower()
+        if visibility not in {"", "list"}:
+            continue
+        slug = str(entry.get("slug") or entry.get("id") or entry.get("model") or "").strip().lower()
+        m = MODEL_RE.fullmatch(slug)
+        if not m or slug in seen:
+            continue
+        seen.add(slug)
+        major, minor, tier = int(m.group(1)), int(m.group(2) or 0), m.group(3).lower()
+        levels = entry.get("supported_reasoning_levels")
+        if levels is None:
+            levels = entry.get("supportedReasoningLevels")
+        efforts: set[str] = set()
+        if isinstance(levels, list):
+            for level in levels:
+                if isinstance(level, dict) and level.get("effort"):
+                    efforts.add(str(level["effort"]).strip().lower())
+                elif isinstance(level, str):
+                    efforts.add(level.strip().lower())
+        in_p, cached_p, out_p = tier_synthetic_cost[tier]
+        parsed.append(
+            ModelInfo(
+                model=slug,
+                major=major,
+                minor=minor,
+                tier=tier,
+                input_price=in_p,
+                cached_input_price=cached_p,
+                output_price=out_p,
+                supports_high="high" in efforts,
+                supports_xhigh="xhigh" in efforts,
+                supports_max="max" in efforts,
+                supports_agent_tools=True,
+                supports_ultra="ultra" in efforts,
+            )
+        )
+    return parsed
 
 
 def choose(models: list[ModelInfo]) -> tuple[ModelInfo, ModelInfo]:
@@ -174,7 +235,9 @@ def choose(models: list[ModelInfo]) -> tuple[ModelInfo, ModelInfo]:
     families = sorted({m.family for m in qualifying}, reverse=True)
     for family in families:
         same_family = [m for m in qualifying if m.family == family]
-        parents = [m for m in same_family if m.tier == "sol"]
+        parents = [m for m in same_family if m.tier == "sol"] or [
+            m for m in same_family if m.tier == "astra"
+        ]
         workers = [m for m in same_family if m.tier in {"luna", "terra"}]
         if parents and workers:
             parent = parents[0]
@@ -221,28 +284,35 @@ def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("--defaults", default="policy/defaults.toml")
     parser.add_argument("--fixture", help="offline JSON fixture used by tests")
+    parser.add_argument("--codex-catalog-json", help="JSON from `codex debug models` or `model/list`")
     parser.add_argument("--write", action="store_true", help="update policy/defaults.toml when changed")
     parser.add_argument("--json", action="store_true", help="emit machine-readable result")
     args = parser.parse_args()
 
     try:
-        if args.fixture:
-            index_raw, fixture_models = load_fixture(Path(args.fixture))
-            fetch_model = lambda model: fixture_models[model]
+        if args.codex_catalog_json:
+            catalog_raw = Path(args.codex_catalog_json).read_text(encoding="utf-8")
+            parsed = parse_codex_catalog(catalog_raw)
+            source = "codex-catalog"
         else:
-            index_raw = fetch(MODELS_URL)
-            fetch_model = lambda model: fetch(MODEL_URL.format(model=model))
+            if args.fixture:
+                index_raw, fixture_models = load_fixture(Path(args.fixture))
+                fetch_model = lambda model: fixture_models[model]
+            else:
+                index_raw = fetch(MODELS_URL)
+                fetch_model = lambda model: fetch(MODEL_URL.format(model=model))
 
-        discovered = discover_models(index_raw)
-        if not discovered:
-            raise ValueError("no Sol/Terra/Luna model ids discovered from official model index")
+            discovered = discover_models(index_raw)
+            if not discovered:
+                raise ValueError("no Astra/Sol/Terra/Luna model ids discovered from official model index")
 
-        parsed: list[ModelInfo] = []
-        for model in discovered:
-            try:
-                parsed.append(parse_model(model, fetch_model(model)))
-            except (KeyError, ValueError, urllib.error.URLError) as exc:
-                print(f"warning: skipping {model}: {exc}", file=sys.stderr)
+            parsed = []
+            for model in discovered:
+                try:
+                    parsed.append(parse_model(model, fetch_model(model)))
+                except (KeyError, ValueError, urllib.error.URLError) as exc:
+                    print(f"warning: skipping {model}: {exc}", file=sys.stderr)
+            source = MODELS_URL
 
         parent, worker = choose(parsed)
         result = {
@@ -252,7 +322,7 @@ def main() -> int:
             "worker_input_price": worker.input_price,
             "worker_cached_input_price": worker.cached_input_price,
             "worker_output_price": worker.output_price,
-            "source": MODELS_URL,
+            "source": source,
         }
 
         changed = write_defaults(Path(args.defaults), parent, worker) if args.write else False

@@ -83,6 +83,12 @@ switch ($cmd) {
         & python3 $pets @rest
         exit $LASTEXITCODE
     }
+    'analysis' {
+        $analysis = Get-ScriptPath 'analysis.py'
+        if (-not $analysis) { throw (L 'analysis backend is missing; reinstall codex-flow' '对话分析后端缺失，请重新安装 codex-flow') }
+        & python3 $analysis @rest
+        exit $LASTEXITCODE
+    }
     'strategy' {
         $strategy = Get-ScriptPath 'strategy_runtime.py'
         if (-not $strategy) { throw (L 'strategy runtime is missing; reinstall codex-flow' '策略运行时缺失，请重新安装 codex-flow') }

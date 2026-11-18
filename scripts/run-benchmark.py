@@ -23,7 +23,7 @@ from pathlib import Path
 from typing import Any
 
 VALID_CLASSES = {"routine", "complex", "critical"}
-VALID_EFFORTS = {"high", "xhigh", "max"}
+VALID_EFFORTS = {"high", "xhigh", "max", "ultra"}
 VALID_STRATEGIES = {"direct", "flow", "runtime"}
 FULL_COMMIT_RE = re.compile(r"^[0-9a-fA-F]{40}$")
 MAX_CAPTURE = 8000

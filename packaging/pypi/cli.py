@@ -291,6 +291,13 @@ def main(argv: Optional[List[str]] = None) -> int:
             return 1
         return run_python_script(pets, rest)
 
+    if cmd == "analysis":
+        analysis = find_script("analysis.py", root)
+        if not analysis:
+            print("Error: analysis.py backend not found; reinstall codex-flow", file=sys.stderr)
+            return 1
+        return run_python_script(analysis, rest)
+
     if cmd == "strategy":
         strat = find_script("strategy_runtime.py", root)
         if not strat:

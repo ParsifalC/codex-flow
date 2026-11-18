@@ -100,6 +100,39 @@ class HookTrustTests(unittest.TestCase):
         self.assertFalse(report["authorization_required"])
         self.assertEqual(report["disabled"], 1)
 
+    def test_symlinked_codex_home_matches_canonical_and_raw_keys(self) -> None:
+        real_parent = Path(self.tmp.name) / "real-codex"
+        real_parent.mkdir(parents=True)
+        real_hooks = real_parent / "hooks.json"
+        real_config = real_parent / "config.toml"
+        manage_hooks.install(real_hooks, self.script)
+
+        symlink_parent = Path(self.tmp.name) / "link-codex"
+        symlink_parent.symlink_to(real_parent)
+        link_hooks = symlink_parent / "hooks.json"
+
+        canonical_report = manage_hooks.trust_report(link_hooks, real_config)
+        self.assertTrue(
+            canonical_report["entries"][0]["key"].startswith(str(real_hooks.resolve()))
+        )
+        _write_trust_state(real_config, canonical_report)
+        trusted_canonical = manage_hooks.trust_report(link_hooks, real_config)
+        self.assertEqual(trusted_canonical["status"], "trusted")
+
+        raw_lines: list[str] = []
+        raw_source = manage_hooks._absolute_display_path(link_hooks)
+        for entry in canonical_report["entries"]:
+            raw_key = (
+                f"{raw_source}:{manage_hooks._event_key_label(entry['event'])}:"
+                f"{entry['group_index']}:{entry['handler_index']}"
+            )
+            raw_lines.append(f"[hooks.state.{_toml_basic(raw_key)}]")
+            raw_lines.append(f"trusted_hash = {_toml_basic(entry['current_hash'])}")
+            raw_lines.append("")
+        real_config.write_text("\n".join(raw_lines), encoding="utf-8")
+        trusted_raw = manage_hooks.trust_report(link_hooks, real_config)
+        self.assertEqual(trusted_raw["status"], "trusted")
+
 
 if __name__ == "__main__":
     unittest.main()

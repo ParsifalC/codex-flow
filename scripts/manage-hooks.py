@@ -170,9 +170,13 @@ def check(path: Path) -> int:
 
 
 def _absolute_display_path(path: Path) -> str:
-    # Codex builds hook keys from an absolute source path. Do not resolve
-    # symlinks here: the config-layer path is made absolute, not canonicalized.
+    # Expand without symlink resolution for legacy uncanonicalized hook trust keys.
     return os.path.abspath(os.path.expanduser(str(path)))
+
+
+def _canonical_display_path(path: Path) -> str:
+    # Codex >=0.169 canonicalizes hooks.json layer keys via AbsolutePathBuf / realpath.
+    return str(path.expanduser().resolve())
 
 
 def _event_key_label(event: str) -> str:
@@ -241,7 +245,7 @@ def _managed_hook_entries(path: Path) -> list[dict[str, Any]]:
     hooks = data.get("hooks", {})
     if not isinstance(hooks, dict):
         return []
-    source = _absolute_display_path(path)
+    source = _canonical_display_path(path)
     result: list[dict[str, Any]] = []
     for event, groups in hooks.items():
         if not isinstance(event, str) or not isinstance(groups, list):
@@ -361,9 +365,15 @@ def trust_report(path: Path, config: Path) -> dict[str, Any]:
         }
 
     states, state_error = _load_hook_states(config)
+    raw_source = _absolute_display_path(path)
+    canonical_source = _canonical_display_path(path)
     counts = {"trusted": 0, "untrusted": 0, "modified": 0, "disabled": 0}
     for entry in entries:
-        state = states.get(entry["key"], {})
+        state = states.get(entry["key"])
+        if state is None and raw_source != canonical_source:
+            raw_key = f"{raw_source}:{_event_key_label(entry['event'])}:{entry['group_index']}:{entry['handler_index']}"
+            state = states.get(raw_key)
+        state = state or {}
         enabled = state.get("enabled") is not False
         trusted_hash = state.get("trusted_hash") if isinstance(state.get("trusted_hash"), str) else None
         if not enabled:

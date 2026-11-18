@@ -17,6 +17,12 @@ from dataclasses import asdict, dataclass, field, replace
 from pathlib import Path
 from typing import Any, Iterable
 
+_SCRIPTS_DIR = str(Path(__file__).resolve().parent)
+if _SCRIPTS_DIR not in sys.path:  # pragma: no cover
+    sys.path.insert(0, _SCRIPTS_DIR)
+
+import policy_io
+
 from strategies import all_specs as all_strategy_specs
 from strategies import get as get_strategy
 from strategies import names as strategy_names
@@ -43,7 +49,7 @@ STRATEGIES = strategy_names()
 ROUTING_MODES = ("adaptive", "direct", "delegate")
 COMPLEXITIES = ("small", "routine", "complex", "critical")
 LEVELS = ("low", "medium", "high", "critical")
-EFFORTS = ("high", "xhigh", "max")
+EFFORTS = ("high", "xhigh", "max", "ultra")
 SCOPES = ("local", "module", "cross-module", "repo-wide")
 PARALLELISM = ("none", "limited", "high")
 ITERATION = ("one-shot", "iterative", "heavy-loop")
@@ -235,61 +241,32 @@ class ExecutionPlan:
 
 
 def _section_body(text: str, section: str) -> re.Match[str] | None:
-    return re.search(rf"(?ms)^\[{re.escape(section)}\]\s*\n(.*?)(?=^\[[^\n]+\]\s*$|\Z)", text)
+    return policy_io.section_body_match(text, section)
 
 
 def policy_value(path: Path | None, section: str, key: str, default: str = "") -> str:
     if path is None:
         return default
-    try:
-        text = path.read_text(encoding="utf-8-sig")
-    except OSError:
-        return default
-    match = _section_body(text, section)
-    if not match:
-        return default
-    key_match = re.search(rf"(?m)^\s*{re.escape(key)}\s*=\s*(.*?)\s*$", match.group(1))
-    if not key_match:
-        return default
-    value = re.sub(r"\s+#.*$", "", key_match.group(1)).strip()
-    if len(value) >= 2 and value[0] == value[-1] == '"':
-        value = value[1:-1]
-    return value or default
+    value = policy_io.read_section_value(path, section, key)
+    return value if value else default
 
 
 def _policy_int(path: Path | None, section: str, key: str, default: int) -> int:
-    raw = policy_value(path, section, key, str(default))
+    if path is None:
+        return default
+    value = policy_io.read_section_value(path, section, key)
+    if not value:
+        return default
     try:
-        return int(raw)
+        return int(value)
     except ValueError:
         return default
 
 
 def _policy_bool(path: Path | None, section: str, key: str, default: bool, *, strict: bool = False) -> bool:
-    if strict and path is not None:
-        try:
-            text = path.read_text(encoding="utf-8-sig")
-        except OSError:
-            return default
-        match = _section_body(text, section)
-        if not match:
-            return default
-        key_match = re.search(rf"(?m)^\s*{re.escape(key)}\s*=\s*(.*?)\s*$", match.group(1))
-        if not key_match:
-            return default
-        raw = re.sub(r"\s+#.*$", "", key_match.group(1)).strip()
-        if len(raw) >= 2 and raw[0] == raw[-1] == '"':
-            raw = raw[1:-1]
-    else:
-        raw = policy_value(path, section, key, "true" if default else "false")
-    raw = raw.strip().lower()
-    if raw in {"1", "true", "yes", "on"}:
-        return True
-    if raw in {"0", "false", "no", "off"}:
-        return False
-    if strict:
-        raise ValueError(f"invalid [{section}].{key}: {raw or '<empty>'}; expected true or false")
-    return default
+    if path is None:
+        return default
+    return policy_io.read_section_bool(path, section, key, default, strict=strict)
 
 
 def _release_value(section: str, key: str, fallback: str = "") -> str:
@@ -317,32 +294,14 @@ def _release_reasoning_rollout() -> ReasoningRolloutPolicy:
 
 
 def _quoted(value: str) -> str:
-    return '"' + value.replace("\\", "\\\\").replace('"', '\\"') + '"'
+    return policy_io.format_toml_string(value)
 
 
 def set_policy_value(path: Path, section: str, key: str, value: str, *, quote: bool = True) -> None:
     if not path.exists():
         raise FileNotFoundError(f"policy not found: {path}")
-    text = path.read_text(encoding="utf-8-sig")
-    match = _section_body(text, section)
-    line = f"{key} = {_quoted(value) if quote else value}"
-    if match:
-        body = match.group(1)
-        key_re = re.compile(rf"(?m)^\s*{re.escape(key)}\s*=.*$")
-        if key_re.search(body):
-            body = key_re.sub(line, body)
-        else:
-            if body and not body.endswith("\n"):
-                body += "\n"
-            body += line + "\n"
-        text = text[: match.start(1)] + body + text[match.end(1):]
-    else:
-        if text and not text.endswith("\n"):
-            text += "\n"
-        if text and not text.endswith("\n\n"):
-            text += "\n"
-        text += f"[{section}]\n{line}\n"
-    path.write_text(text, encoding="utf-8")
+    rendered = _quoted(value) if quote else value
+    policy_io.set_section_value(path, section, key, rendered, create_if_missing=False)
 
 
 def _effort_max(*values: str) -> str:
@@ -355,7 +314,9 @@ def _effort_max(*values: str) -> str:
 def _effort_next(value: str) -> str:
     if value not in EFFORT_RANK:
         raise ValueError(f"invalid reasoning effort: {value}")
-    return EFFORTS[min(len(EFFORTS) - 1, EFFORT_RANK[value] + 1)]
+    if value == "ultra":
+        return "ultra"
+    return EFFORTS[min(EFFORT_RANK["max"], EFFORT_RANK[value] + 1)]
 
 
 def _release_capability() -> PolicySnapshot:

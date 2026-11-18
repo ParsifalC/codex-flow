@@ -7,6 +7,7 @@ _codex_flow() {
         'strategy:Inspect or configure the multi-strategy runtime'
         'language:Show or set UI language (auto/zh/en)'
         'pets:Install and select Petdex-compatible pets'
+        'analysis:Inspect or run conversation analysis and skill extraction'
         'update:Check and install codex-flow updates'
         'rollback:Roll back to the previous codex-flow version'
         'doctor:Verify installation, strategy runtime, and telemetry'
@@ -36,6 +37,8 @@ _codex_flow() {
         _describe 'pets command' '(install list use)'
     elif (( CURRENT == 4 )) && [[ "${words[2]}" == pets && "${words[3]}" == use ]]; then
         _describe 'pet selection' '(default)'
+    elif (( CURRENT == 3 )) && [[ "${words[2]}" == analysis ]]; then
+        _describe 'analysis command' '(configure status sync work watch analyze-turn extract-skill install-skill pause resume disable usage-summary resolve-session retry)'
     elif (( CURRENT == 3 )) && [[ "${words[2]}" == benchmark-local || "${words[2]}" == benchmark-corpus ]]; then
         _describe 'profile' '(quick full)'
     elif (( CURRENT == 3 )) && [[ "${words[2]}" == usage || "${words[2]}" == telemetry ]]; then

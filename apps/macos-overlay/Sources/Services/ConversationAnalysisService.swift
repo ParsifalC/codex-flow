@@ -85,7 +85,14 @@ public struct AnalysisCommandResult {
 
 public protocol ConversationAnalysisCommandRunning: AnyObject {
     func run(arguments: [String], completion: @escaping (Result<AnalysisCommandResult, Error>) -> Void)
+    func run(arguments: [String], stdinData: Data?, completion: @escaping (Result<AnalysisCommandResult, Error>) -> Void)
     func cancel()
+}
+
+public extension ConversationAnalysisCommandRunning {
+    func run(arguments: [String], stdinData: Data?, completion: @escaping (Result<AnalysisCommandResult, Error>) -> Void) {
+        run(arguments: arguments, completion: completion)
+    }
 }
 
 private enum AnalysisCommandError: LocalizedError {
@@ -119,9 +126,18 @@ public final class AnalysisCommandRunner: ConversationAnalysisCommandRunning {
     }
 
     public func run(arguments: [String], completion: @escaping (Result<AnalysisCommandResult, Error>) -> Void) {
+        run(arguments: arguments, stdinData: nil, completion: completion)
+    }
+
+    public func run(
+        arguments: [String],
+        stdinData: Data?,
+        completion: @escaping (Result<AnalysisCommandResult, Error>) -> Void
+    ) {
         let process = Process()
         let stdout = Pipe()
         let stderr = Pipe()
+        let stdinPipe = stdinData != nil ? Pipe() : nil
         let arguments = [configuration.analysisScript.path] + arguments
 
         lock.lock()
@@ -138,7 +154,11 @@ public final class AnalysisCommandRunner: ConversationAnalysisCommandRunning {
 
         process.executableURL = configuration.pythonExecutable
         process.arguments = arguments
-        process.standardInput = FileHandle.nullDevice
+        var environment = ProcessInfo.processInfo.environment
+        let path = CodexExecutableResolver.resolve(environment: environment).pathValue
+        if !path.isEmpty { environment["PATH"] = path }
+        process.environment = environment
+        process.standardInput = stdinPipe ?? FileHandle.nullDevice
         process.standardOutput = stdout
         process.standardError = stderr
 
@@ -161,7 +181,12 @@ public final class AnalysisCommandRunner: ConversationAnalysisCommandRunning {
 
         do {
             try process.run()
+            if let stdinPipe, let stdinData {
+                stdinPipe.fileHandleForWriting.write(stdinData)
+                try? stdinPipe.fileHandleForWriting.close()
+            }
         } catch {
+            if let stdinPipe { try? stdinPipe.fileHandleForWriting.close() }
             stdout.fileHandleForReading.readabilityHandler = nil
             stderr.fileHandleForReading.readabilityHandler = nil
             finish(error: AnalysisCommandError.start(error.localizedDescription))
@@ -267,8 +292,11 @@ public final class ConversationAnalysisService: ObservableObject {
     @Published public private(set) var isWatching = false
 
     public let configuration: AnalysisPreviewConfiguration
+    public var autoWorkOnAction: Bool = false
     private let runner: ConversationAnalysisCommandRunning
     private let readQueue = DispatchQueue(label: "com.codex.flow.analysis-preview.read", qos: .utility)
+    private let processLock = NSLock()
+    private var workProcess: Process?
     private var timer: DispatchSourceTimer?
     private var lastViewData: Data?
 
@@ -306,6 +334,7 @@ public final class ConversationAnalysisService: ObservableObject {
         timer?.cancel()
         timer = nil
         runner.cancel()
+        cancelBackgroundWork()
         if isWatching { isWatching = false }
     }
 
@@ -344,8 +373,66 @@ public final class ConversationAnalysisService: ObservableObject {
         catch { return false }
     }
 
+    public func installDraft(
+        _ markdown: String,
+        sessionID: String?,
+        turnID: String?,
+        jobID: String?,
+        codexHome: URL? = nil,
+        completion: @escaping (Result<String, Error>) -> Void
+    ) {
+        guard let scoped = projection.snapshot.projection(sessionID: sessionID, turnID: turnID, privacyMode: projection.privacyMode),
+              scoped.canExportSkill,
+              scoped.selectedSkill?.jobID == jobID,
+              !markdown.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+            completion(.failure(AnalysisCommandError.start("invalid_skill_draft")))
+            return
+        }
+        var args = [
+            "install-skill",
+            "--state-dir", configuration.stateDirectory.path,
+            "--turn-id", turnID ?? "",
+            "--stdin-markdown",
+        ]
+        if let codexHome {
+            args += ["--codex-home", codexHome.path]
+        }
+        let python = configuration.pythonExecutable
+        let script = configuration.analysisScript
+        let inputData = Data(markdown.utf8)
+        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+            let result = AnalysisScriptClient.runJSON(
+                python: python,
+                script: script,
+                arguments: args,
+                stdinData: inputData
+            )
+            self?.applyOnMain {
+                switch result {
+                case let .success(object):
+                    let path = (object["path"] as? String) ?? (object["name"] as? String) ?? "SKILL.md"
+                    completion(.success(path))
+                case let .failure(error):
+                    completion(.failure(error))
+                }
+            }
+        }
+    }
+
     public func setPrivacyMode(_ enabled: Bool) {
-        applyOnMain { [weak self] in self?.projection.setPrivacyMode(enabled) }
+        applyOnMain { [weak self] in
+            guard let self else { return }
+            let previous = self.projection.privacyMode
+            self.projection.setPrivacyMode(enabled)
+            guard enabled != previous else { return }
+            if enabled {
+                self.runner.cancel()
+                self.cancelBackgroundWork()
+                self.runBackgroundStateCommand("pause")
+            } else {
+                self.runBackgroundStateCommand("resume")
+            }
+        }
     }
 
     @discardableResult
@@ -400,11 +487,72 @@ public final class ConversationAnalysisService: ObservableObject {
             case .success:
                 self?.applyOnMain { self?.commandErrorMessage = nil }
                 self?.reload(force: true)
+                if self?.autoWorkOnAction == true,
+                   self?.projection.privacyMode == false,
+                   let cmd = arguments.first,
+                   ["analyze-turn", "extract-skill", "retry"].contains(cmd) {
+                    self?.triggerWorkOnce()
+                }
                 completion?(.success(()))
             case let .failure(error):
                 self?.publishCommandError(error.localizedDescription)
                 completion?(.failure(error))
             }
+        }
+    }
+
+    private func cancelBackgroundWork() {
+        processLock.lock()
+        let proc = workProcess
+        workProcess = nil
+        processLock.unlock()
+        if let proc, proc.isRunning { proc.terminate() }
+    }
+
+    private func triggerWorkOnce() {
+        let python = configuration.pythonExecutable
+        let script = configuration.analysisScript
+        let statePath = configuration.stateDirectory.path
+        DispatchQueue.global(qos: .utility).async { [weak self] in
+            guard let self, !self.projection.privacyMode else { return }
+            let proc = Process()
+            proc.executableURL = python
+            proc.arguments = [script.path, "work", "--once", "--state-dir", statePath]
+            var env = ProcessInfo.processInfo.environment
+            let path = CodexExecutableResolver.resolve(environment: env).pathValue
+            if !path.isEmpty { env["PATH"] = path }
+            proc.environment = env
+            proc.standardInput = FileHandle.nullDevice
+            proc.standardOutput = FileHandle.nullDevice
+            proc.standardError = FileHandle.nullDevice
+            self.processLock.lock()
+            if let existing = self.workProcess, existing.isRunning {
+                self.processLock.unlock()
+                return
+            }
+            self.workProcess = proc
+            self.processLock.unlock()
+            try? proc.run()
+            proc.waitUntilExit()
+            self.processLock.lock()
+            if self.workProcess === proc { self.workProcess = nil }
+            self.processLock.unlock()
+            self.reload(force: true)
+        }
+    }
+
+    private func runBackgroundStateCommand(_ command: String) {
+        let python = configuration.pythonExecutable
+        let script = configuration.analysisScript
+        let statePath = configuration.stateDirectory.path
+        DispatchQueue.global(qos: .utility).async { [weak self] in
+            _ = AnalysisScriptClient.runJSON(
+                python: python,
+                script: script,
+                arguments: [command, "--state-dir", statePath],
+                stdinData: nil
+            )
+            self?.reload(force: true)
         }
     }
 
@@ -444,5 +592,370 @@ public final class ConversationAnalysisService: ObservableObject {
 
     private func concise(_ error: Error) -> String {
         String(error.localizedDescription.split(whereSeparator: { $0.isNewline }).first ?? "Analysis snapshot could not be loaded.")
+    }
+}
+
+public enum AnalysisScriptClient {
+    public struct RuntimePaths {
+        public let codexHome: URL
+        public let python: URL
+        public let analysisScript: URL
+    }
+
+    public static func runJSON(
+        python: URL,
+        script: URL,
+        arguments: [String],
+        stdinData: Data? = nil,
+        timeout: TimeInterval = 15.0
+    ) -> Result<[String: Any], Error> {
+        let process = Process()
+        let stdout = Pipe()
+        let stderr = Pipe()
+        let stdinPipe = stdinData != nil ? Pipe() : nil
+        process.executableURL = python
+        process.arguments = [script.path] + arguments
+        var environment = ProcessInfo.processInfo.environment
+        let path = CodexExecutableResolver.resolve(environment: environment).pathValue
+        if !path.isEmpty { environment["PATH"] = path }
+        process.environment = environment
+        process.standardInput = stdinPipe ?? FileHandle.nullDevice
+        process.standardOutput = stdout
+        process.standardError = stderr
+
+        let stdoutLock = NSLock()
+        var outData = Data()
+        var errData = Data()
+        let maxBytes = 1_048_576
+        stdout.fileHandleForReading.readabilityHandler = { handle in
+            let chunk = handle.availableData
+            guard !chunk.isEmpty else { return }
+            stdoutLock.lock()
+            if outData.count < maxBytes { outData.append(chunk.prefix(maxBytes - outData.count)) }
+            stdoutLock.unlock()
+        }
+        stderr.fileHandleForReading.readabilityHandler = { handle in
+            let chunk = handle.availableData
+            guard !chunk.isEmpty else { return }
+            stdoutLock.lock()
+            if errData.count < 8192 { errData.append(chunk.prefix(8192 - errData.count)) }
+            stdoutLock.unlock()
+        }
+
+        let done = DispatchSemaphore(value: 0)
+        process.terminationHandler = { _ in done.signal() }
+        do {
+            try process.run()
+            if let stdinPipe, let stdinData {
+                stdinPipe.fileHandleForWriting.write(stdinData)
+                try? stdinPipe.fileHandleForWriting.close()
+            }
+        } catch {
+            if let stdinPipe { try? stdinPipe.fileHandleForWriting.close() }
+            stdout.fileHandleForReading.readabilityHandler = nil
+            stderr.fileHandleForReading.readabilityHandler = nil
+            return .failure(error)
+        }
+
+        if done.wait(timeout: .now() + timeout) == .timedOut {
+            if process.isRunning { process.terminate() }
+            _ = done.wait(timeout: .now() + 0.5)
+            stdout.fileHandleForReading.readabilityHandler = nil
+            stderr.fileHandleForReading.readabilityHandler = nil
+            return .failure(NSError(domain: "FlowPilot.Analysis", code: -1, userInfo: [NSLocalizedDescriptionKey: "timeout"]))
+        }
+        stdout.fileHandleForReading.readabilityHandler = nil
+        stderr.fileHandleForReading.readabilityHandler = nil
+        let trailingOut = stdout.fileHandleForReading.readDataToEndOfFile()
+        let trailingErr = stderr.fileHandleForReading.readDataToEndOfFile()
+        stdoutLock.lock()
+        if outData.count < maxBytes { outData.append(trailingOut.prefix(maxBytes - outData.count)) }
+        if errData.count < 8192 { errData.append(trailingErr.prefix(8192 - errData.count)) }
+        let finalOut = outData
+        let finalErr = errData
+        stdoutLock.unlock()
+
+        if process.terminationStatus != 0 {
+            let errText = String(data: finalErr, encoding: .utf8)?.trimmingCharacters(in: .whitespacesAndNewlines)
+            if let errText, let errDataObj = errText.data(using: .utf8),
+               let jsonObj = try? JSONSerialization.jsonObject(with: errDataObj) as? [String: Any],
+               let code = jsonObj["error"] as? String {
+                return .failure(NSError(domain: "FlowPilot.Analysis", code: Int(process.terminationStatus), userInfo: [NSLocalizedDescriptionKey: code]))
+            }
+            return .failure(NSError(domain: "FlowPilot.Analysis", code: Int(process.terminationStatus), userInfo: [NSLocalizedDescriptionKey: errText?.isEmpty == false ? errText! : "exit \(process.terminationStatus)"]))
+        }
+
+        guard let object = (try? JSONSerialization.jsonObject(with: finalOut)) as? [String: Any] else {
+            return .failure(NSError(domain: "FlowPilot.Analysis", code: -2, userInfo: [NSLocalizedDescriptionKey: "invalid_json"]))
+        }
+        return .success(object)
+    }
+
+    public static func discoverRuntime(
+        environment: [String: String] = ProcessInfo.processInfo.environment
+    ) -> RuntimePaths? {
+        let fm = FileManager.default
+        let home = fm.homeDirectoryForCurrentUser
+        let codexHome: URL
+        if let configured = environment["CODEX_HOME"]?.trimmingCharacters(in: .whitespacesAndNewlines),
+           !configured.isEmpty {
+            codexHome = URL(fileURLWithPath: (configured as NSString).expandingTildeInPath)
+        } else {
+            codexHome = home.appendingPathComponent(".codex")
+        }
+
+        var scriptCandidates: [URL] = [
+            codexHome.appendingPathComponent("codex-flow/analysis.py")
+        ]
+        if let sourceText = try? String(contentsOf: codexHome.appendingPathComponent("codex-flow/source"), encoding: .utf8) {
+            let trimmed = sourceText.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !trimmed.isEmpty {
+                scriptCandidates.append(URL(fileURLWithPath: trimmed).appendingPathComponent("scripts/analysis.py"))
+            }
+        }
+        scriptCandidates.append(URL(fileURLWithPath: fm.currentDirectoryPath).appendingPathComponent("scripts/analysis.py"))
+        guard let script = scriptCandidates.first(where: { fm.isExecutableFile(atPath: $0.path) || fm.fileExists(atPath: $0.path) }) else {
+            return nil
+        }
+
+        var pythonCandidates: [URL] = []
+        if let path = environment["PATH"] {
+            for dir in path.split(separator: ":") {
+                pythonCandidates.append(URL(fileURLWithPath: String(dir)).appendingPathComponent("python3"))
+            }
+        }
+        pythonCandidates.append(contentsOf: [
+            URL(fileURLWithPath: "/opt/homebrew/bin/python3"),
+            URL(fileURLWithPath: "/usr/local/bin/python3"),
+            URL(fileURLWithPath: "/usr/bin/python3"),
+        ])
+        guard let python = pythonCandidates.first(where: { fm.isExecutableFile(atPath: $0.path) }) else {
+            return nil
+        }
+        return RuntimePaths(codexHome: codexHome, python: python, analysisScript: script)
+    }
+
+    public static func loadGlobalUsage(
+        environment: [String: String] = ProcessInfo.processInfo.environment
+    ) -> AnalysisGlobalUsageSummary? {
+        guard let runtime = discoverRuntime(environment: environment) else { return nil }
+        switch runJSON(
+            python: runtime.python,
+            script: runtime.analysisScript,
+            arguments: ["usage-summary", "--codex-home", runtime.codexHome.path]
+        ) {
+        case let .success(object):
+            guard let data = try? JSONSerialization.data(withJSONObject: object),
+                  let summary = try? JSONDecoder().decode(AnalysisGlobalUsageSummary.self, from: data) else {
+                return nil
+            }
+            return summary
+        case .failure:
+            return nil
+        }
+    }
+}
+
+public final class LiveConversationAnalysisCoordinator {
+    private weak var state: OverlayState?
+    private let codexHome: URL
+    private let python: URL
+    private let analysisScript: URL
+    private let queue = DispatchQueue(label: "com.codex.flow.analysis.live", qos: .utility)
+    private let lock = NSLock()
+    private var cancellables: Set<AnyCancellable> = []
+    private var activeSessionID: String?
+    private var activeStateDir: URL?
+    private var activeAutoExtract: Bool = false
+    private var activeTurnIdentity: String?
+    private var watchProcess: Process?
+    private var isStopped = false
+
+    public init(state: OverlayState, codexHome: URL, python: URL, analysisScript: URL) {
+        self.state = state
+        self.codexHome = codexHome
+        self.python = python
+        self.analysisScript = analysisScript
+    }
+
+    public func start() {
+        applyOnMain { [weak self] in
+            guard let self, let state = self.state else { return }
+            state.isLiveTelemetryCoordinatorAttached = true
+            state.liveAnalysisCoordinator = self
+
+            Publishers.CombineLatest3(state.$latestRun, state.$inspectedRun, state.$selectedTurnIdentity)
+                .debounce(for: .milliseconds(150), scheduler: DispatchQueue.main)
+                .sink { [weak self] _, _, _ in
+                    self?.scheduleReconcile()
+                }
+                .store(in: &self.cancellables)
+            self.scheduleReconcile()
+        }
+        refreshGlobalUsage()
+    }
+
+    public func stop() {
+        lock.lock()
+        isStopped = true
+        lock.unlock()
+        cancellables.removeAll()
+        stopWatchProcess()
+    }
+
+    public func setPrivacyMode(_ enabled: Bool) {
+        if enabled {
+            stopWatchProcess()
+        } else {
+            queue.async { [weak self] in
+                guard let self, let dir = self.activeStateDir, self.activeAutoExtract else { return }
+                self.startWatchProcess(stateDir: dir)
+            }
+        }
+    }
+
+    private func scheduleReconcile() {
+        guard let state else { return }
+        let targetSession = state.inspectedRun?.sessionId ?? state.selectedRun?.sessionId ?? state.latestRun?.sessionId
+        let targetTurn = state.selectedTurnIdentity
+        let privacyMode = state.isPrivacyMode
+        guard let targetSession, !targetSession.isEmpty else { return }
+        queue.async { [weak self] in
+            self?.reconcile(sessionID: targetSession, turnIdentity: targetTurn, privacyMode: privacyMode)
+        }
+    }
+
+    private func reconcile(sessionID: String, turnIdentity: String?, privacyMode: Bool) {
+        lock.lock()
+        let stopped = isStopped
+        lock.unlock()
+        guard !stopped else { return }
+
+        let resolveResult = AnalysisScriptClient.runJSON(
+            python: python,
+            script: analysisScript,
+            arguments: ["resolve-session", "--session-id", sessionID, "--codex-home", codexHome.path]
+        )
+        guard case let .success(resolved) = resolveResult else { return }
+
+        let enabled = (resolved["enabled"] as? Bool) ?? true
+        if !enabled {
+            stopWatchProcess()
+            activeSessionID = nil
+            activeStateDir = nil
+            applyOnMain { [weak self] in self?.state?.detachAnalysis() }
+            return
+        }
+
+        guard let statePath = resolved["state_dir"] as? String, !statePath.isEmpty,
+              let transcriptPath = resolved["transcript"] as? String, !transcriptPath.isEmpty else {
+            return
+        }
+        let stateDir = URL(fileURLWithPath: statePath)
+        let autoExtract = (resolved["auto_extract"] as? Bool) ?? false
+        let model = (resolved["model"] as? String) ?? "auto"
+        let codexBin = (resolved["codex_bin"] as? String) ?? "codex"
+        let timeoutSeconds = (resolved["timeout_seconds"] as? NSNumber)?.intValue ?? 90
+        let dailyLimit = (resolved["daily_call_limit"] as? NSNumber)?.intValue ?? 60
+
+        let configURL = stateDir.appendingPathComponent("config.json")
+        let needsConfigure = activeSessionID != sessionID || !FileManager.default.fileExists(atPath: configURL.path)
+        if needsConfigure {
+            stopWatchProcess()
+            var configureArgs = [
+                "configure",
+                "--state-dir", stateDir.path,
+                "--transcript", transcriptPath,
+                "--session-id", sessionID,
+                "--model", model,
+                "--auth-home", codexHome.path,
+                "--codex-bin", codexBin,
+                "--timeout", String(max(5, timeoutSeconds)),
+                "--daily-call-limit", String(max(0, dailyLimit)),
+            ]
+            configureArgs.append(autoExtract ? "--auto-extract" : "--no-auto-extract")
+            guard case .success = AnalysisScriptClient.runJSON(python: python, script: analysisScript, arguments: configureArgs) else {
+                return
+            }
+            activeSessionID = sessionID
+            activeStateDir = stateDir
+            activeAutoExtract = autoExtract
+            activeTurnIdentity = turnIdentity
+
+            let cfg = AnalysisPreviewConfiguration(stateDirectory: stateDir, analysisScript: analysisScript, pythonExecutable: python)
+            let service = ConversationAnalysisService(configuration: cfg)
+            service.autoWorkOnAction = !autoExtract
+            applyOnMain { [weak self] in
+                guard let self, let state = self.state, !self.isStopped else { return }
+                state.attachAnalysis(service)
+            }
+            if autoExtract && !privacyMode {
+                startWatchProcess(stateDir: stateDir)
+            }
+            refreshGlobalUsage()
+        } else if activeTurnIdentity != turnIdentity {
+            activeTurnIdentity = turnIdentity
+            _ = AnalysisScriptClient.runJSON(
+                python: python,
+                script: analysisScript,
+                arguments: ["sync", "--state-dir", stateDir.path]
+            )
+            applyOnMain { [weak self] in self?.state?.analysisService?.reloadNow() }
+            refreshGlobalUsage()
+        }
+    }
+
+    private func startWatchProcess(stateDir: URL) {
+        lock.lock()
+        if isStopped {
+            lock.unlock()
+            return
+        }
+        if let existing = watchProcess, existing.isRunning {
+            lock.unlock()
+            return
+        }
+        let proc = Process()
+        proc.executableURL = python
+        proc.arguments = [analysisScript.path, "watch", "--state-dir", stateDir.path]
+        var env = ProcessInfo.processInfo.environment
+        let path = CodexExecutableResolver.resolve(environment: env).pathValue
+        if !path.isEmpty { env["PATH"] = path }
+        proc.environment = env
+        proc.standardInput = FileHandle.nullDevice
+        proc.standardOutput = FileHandle.nullDevice
+        proc.standardError = FileHandle.nullDevice
+        watchProcess = proc
+        lock.unlock()
+
+        proc.terminationHandler = { [weak self] exited in
+            self?.lock.lock()
+            if self?.watchProcess === exited { self?.watchProcess = nil }
+            self?.lock.unlock()
+        }
+        try? proc.run()
+    }
+
+    private func stopWatchProcess() {
+        lock.lock()
+        let proc = watchProcess
+        watchProcess = nil
+        lock.unlock()
+        if let proc, proc.isRunning {
+            proc.terminate()
+        }
+    }
+
+    private func refreshGlobalUsage() {
+        let env = ["CODEX_HOME": codexHome.path]
+        queue.async { [weak self] in
+            guard let summary = AnalysisScriptClient.loadGlobalUsage(environment: env) else { return }
+            self?.applyOnMain { self?.state?.analysisGlobalUsage = summary }
+        }
+    }
+
+    private func applyOnMain(_ body: @escaping () -> Void) {
+        if Thread.isMainThread { body() }
+        else { DispatchQueue.main.async(execute: body) }
     }
 }

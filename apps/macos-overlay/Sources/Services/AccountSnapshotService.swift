@@ -70,6 +70,8 @@ public struct AccountSnapshot {
     public let spendControlReached: Bool?
     public let rateLimitReachedType: String?
     public let fetchedAt: Date
+    public let workspaceName: String?
+    public let ordinaryUsageAllowed: Bool?
 
     public init(
         accountId: String? = nil,
@@ -85,7 +87,9 @@ public struct AccountSnapshot {
         creditsBalance: String?,
         spendControlReached: Bool?,
         rateLimitReachedType: String?,
-        fetchedAt: Date
+        fetchedAt: Date,
+        workspaceName: String? = nil,
+        ordinaryUsageAllowed: Bool? = nil
     ) {
         self.accountId = accountId
         self.accountType = accountType
@@ -101,6 +105,8 @@ public struct AccountSnapshot {
         self.spendControlReached = spendControlReached
         self.rateLimitReachedType = rateLimitReachedType
         self.fetchedAt = fetchedAt
+        self.workspaceName = workspaceName
+        self.ordinaryUsageAllowed = ordinaryUsageAllowed
     }
 
     public var fiveHourWindow: AccountQuotaWindow? {
@@ -131,7 +137,8 @@ public struct AccountSnapshot {
             resetCreditCount == nil && resetCredits.isEmpty &&
             hasCredits == nil && unlimitedCredits == nil &&
             creditsBalance == nil && spendControlReached == nil &&
-            rateLimitReachedType == nil
+            rateLimitReachedType == nil && workspaceName == nil &&
+            ordinaryUsageAllowed == nil
     }
 
     public var nearestResetCreditExpiry: Date? {
@@ -574,23 +581,27 @@ private final class AccountAppServerRPC {
         lock.unlock()
         return value
     }
+}
 
-    private static func configureProcess(_ process: Process) {
-        let environment = ProcessInfo.processInfo.environment
+public enum CodexExecutableResolver {
+    public struct Resolution {
+        public let executable: URL?
+        public let searchDirectories: [URL]
 
-        // Keep parity with the Python telemetry app-server adapter. This is
-        // especially useful for tests and non-standard Codex installations.
-        if let override = environment["CODEX_FLOW_APP_SERVER_COMMAND"]?
-            .trimmingCharacters(in: .whitespacesAndNewlines),
-           !override.isEmpty {
-            process.executableURL = URL(fileURLWithPath: "/bin/sh")
-            // Avoid a login shell here: startup files can print to stdout and
-            // corrupt the JSONL app-server stream before the first RPC reply.
-            process.arguments = ["-c", override]
-            process.environment = environment
-            return
+        public var pathValue: String {
+            let ordered: [URL]
+            if let dir = executable?.deletingLastPathComponent() {
+                ordered = [dir] + searchDirectories.filter { $0.path != dir.path }
+            } else {
+                ordered = searchDirectories
+            }
+            return ordered.map(\.path).joined(separator: ":")
         }
+    }
 
+    public static func resolve(
+        environment: [String: String] = ProcessInfo.processInfo.environment
+    ) -> Resolution {
         let home = FileManager.default.homeDirectoryForCurrentUser
         func expandedPath(_ value: String) -> String {
             (value as NSString).expandingTildeInPath
@@ -615,7 +626,7 @@ private final class AccountAppServerRPC {
         }
 
         if let explicit = environment["CODEX_FLOW_CODEX_PATH"]?
-           .trimmingCharacters(in: .whitespacesAndNewlines),
+            .trimmingCharacters(in: .whitespacesAndNewlines),
            !explicit.isEmpty {
             let explicitURL = URL(fileURLWithPath: expandedPath(explicit))
             appendDirectory(explicitURL.deletingLastPathComponent())
@@ -630,6 +641,25 @@ private final class AccountAppServerRPC {
             }
         }
 
+        let pointerFiles = [
+            home.appendingPathComponent("Applications/ChatGPT.app/Contents/Resources/codex-cli/codex-path"),
+            URL(fileURLWithPath: "/Applications/ChatGPT.app/Contents/Resources/codex-cli/codex-path"),
+            home.appendingPathComponent("Applications/Codex.app/Contents/Resources/codex-cli/codex-path"),
+            URL(fileURLWithPath: "/Applications/Codex.app/Contents/Resources/codex-cli/codex-path"),
+        ]
+        for pointer in pointerFiles {
+            guard let text = try? String(contentsOf: pointer, encoding: .utf8) else { continue }
+            let targetRaw = text
+                .split(whereSeparator: \.isNewline)
+                .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+                .first { !$0.isEmpty }
+            if let targetRaw {
+                let targetURL = URL(fileURLWithPath: expandedPath(targetRaw))
+                appendDirectory(targetURL.deletingLastPathComponent())
+                appendCandidate(targetURL)
+            }
+        }
+
         let conventionalDirectories = [
             home.appendingPathComponent(".local/bin"),
             home.appendingPathComponent(".npm-global/bin"),
@@ -637,12 +667,18 @@ private final class AccountAppServerRPC {
             home.appendingPathComponent(".volta/bin"),
             home.appendingPathComponent(".bun/bin"),
             codexHome.appendingPathComponent("bin"),
+            home.appendingPathComponent("Applications/ChatGPT.app/Contents/Resources/codex-cli/bin"),
+            URL(fileURLWithPath: "/Applications/ChatGPT.app/Contents/Resources/codex-cli/bin"),
+            home.appendingPathComponent("Applications/Codex.app/Contents/Resources/codex-cli/bin"),
+            URL(fileURLWithPath: "/Applications/Codex.app/Contents/Resources/codex-cli/bin"),
+            home.appendingPathComponent("Applications/Codex.app/Contents/Resources"),
+            URL(fileURLWithPath: "/Applications/Codex.app/Contents/Resources"),
             home.appendingPathComponent("Applications/ChatGPT.app/Contents/Resources"),
             URL(fileURLWithPath: "/opt/homebrew/bin"),
             URL(fileURLWithPath: "/usr/local/bin"),
             URL(fileURLWithPath: "/Applications/ChatGPT.app/Contents/Resources"),
             URL(fileURLWithPath: "/usr/bin"),
-            URL(fileURLWithPath: "/bin")
+            URL(fileURLWithPath: "/bin"),
         ]
         conventionalDirectories.forEach(appendDirectory)
         conventionalDirectories.forEach { appendCandidate($0.appendingPathComponent("codex")) }
@@ -650,7 +686,7 @@ private final class AccountAppServerRPC {
         let nvmRoots = [
             environment["NVM_DIR"].map { URL(fileURLWithPath: expandedPath($0)) },
             home.appendingPathComponent(".nvm"),
-            home.appendingPathComponent(".config/nvm")
+            home.appendingPathComponent(".config/nvm"),
         ].compactMap { $0 }
         for root in nvmRoots {
             appendDirectory(root.appendingPathComponent("current/bin"))
@@ -661,7 +697,7 @@ private final class AccountAppServerRPC {
                 at: root.appendingPathComponent("versions/node"),
                 includingPropertiesForKeys: [.isDirectoryKey],
                 options: [.skipsHiddenFiles]
-            ))?.sorted { Self.nvmVersionComesFirst($0, $1) } ?? []
+            ))?.sorted { nvmVersionComesFirst($0, $1) } ?? []
             for version in versions {
                 let directory = version.appendingPathComponent("bin")
                 appendDirectory(directory)
@@ -675,24 +711,8 @@ private final class AccountAppServerRPC {
             appendCandidate(directory.appendingPathComponent("codex"))
         }
 
-        if let installedCodex = candidates.first(where: { FileManager.default.isExecutableFile(atPath: $0.path) }) {
-            process.executableURL = installedCodex
-            process.arguments = ["app-server"]
-            var launchEnvironment = environment
-            // npm-installed Codex launchers commonly use ``#!/usr/bin/env
-            // node``. Include every discovered nvm/bin directory so the
-            // launcher and its Node runtime resolve under launchd as well.
-            let path = searchDirectories.map(\.path).joined(separator: ":")
-            if !path.isEmpty { launchEnvironment["PATH"] = path }
-            process.environment = launchEnvironment
-        } else {
-            process.executableURL = URL(fileURLWithPath: "/usr/bin/env")
-            process.arguments = ["codex", "app-server"]
-            var launchEnvironment = environment
-            let path = searchDirectories.map(\.path).joined(separator: ":")
-            if !path.isEmpty { launchEnvironment["PATH"] = path }
-            process.environment = launchEnvironment
-        }
+        let installed = candidates.first(where: { FileManager.default.isExecutableFile(atPath: $0.path) })
+        return Resolution(executable: installed, searchDirectories: searchDirectories)
     }
 
     private static func nvmVersionComesFirst(_ lhs: URL, _ rhs: URL) -> Bool {
@@ -710,6 +730,42 @@ private final class AccountAppServerRPC {
         url.lastPathComponent
             .split(whereSeparator: { !$0.isNumber })
             .compactMap { Int($0) }
+    }
+}
+
+private extension AccountAppServerRPC {
+    private static func configureProcess(_ process: Process) {
+        let environment = ProcessInfo.processInfo.environment
+
+        // Keep parity with the Python telemetry app-server adapter. This is
+        // especially useful for tests and non-standard Codex installations.
+        if let override = environment["CODEX_FLOW_APP_SERVER_COMMAND"]?
+            .trimmingCharacters(in: .whitespacesAndNewlines),
+           !override.isEmpty {
+            process.executableURL = URL(fileURLWithPath: "/bin/sh")
+            // Avoid a login shell here: startup files can print to stdout and
+            // corrupt the JSONL app-server stream before the first RPC reply.
+            process.arguments = ["-c", override]
+            process.environment = environment
+            return
+        }
+
+        let resolution = CodexExecutableResolver.resolve(environment: environment)
+        var launchEnvironment = environment
+        // npm-installed Codex launchers commonly use ``#!/usr/bin/env
+        // node``. Include every discovered nvm/bin directory so the
+        // launcher and its Node runtime resolve under launchd as well.
+        let path = resolution.pathValue
+        if !path.isEmpty { launchEnvironment["PATH"] = path }
+        process.environment = launchEnvironment
+
+        if let installedCodex = resolution.executable {
+            process.executableURL = installedCodex
+            process.arguments = ["app-server"]
+        } else {
+            process.executableURL = URL(fileURLWithPath: "/usr/bin/env")
+            process.arguments = ["codex", "app-server"]
+        }
     }
 }
 
@@ -840,10 +896,14 @@ public enum AccountSnapshotService {
         }
 
         let credits = mergedSnapshot?["credits"] as? [String: Any]
+        let workspaceRouting = accountResponse?["workspaceRouting"] as? [String: Any]
         let plan = stringValue(account?["planType"]) ?? stringValue(mergedSnapshot?["planType"])
         let rpcAccountId = nonBlankStringValue(account?["id"])
             ?? nonBlankStringValue(account?["accountId"])
             ?? nonBlankStringValue(account?["account_id"])
+            ?? nonBlankStringValue(workspaceRouting?["chatgptAccountId"])
+            ?? nonBlankStringValue(limitsResponse?["accountId"])
+            ?? nonBlankStringValue(limitsResponse?["account_id"])
         // auth.json is a local identity source, but it is only meaningful when
         // account/read confirms a real account. A limits-only or empty response
         // must remain empty and must not inherit an unrelated local identity.
@@ -863,7 +923,9 @@ public enum AccountSnapshotService {
             creditsBalance: stringValue(credits?["balance"]),
             spendControlReached: boolValue(mergedSnapshot?["spendControlReached"]),
             rateLimitReachedType: stringValue(mergedSnapshot?["rateLimitReachedType"]),
-            fetchedAt: now
+            fetchedAt: now,
+            workspaceName: nonBlankStringValue(account?["workspaceName"]),
+            ordinaryUsageAllowed: boolValue(limitsResponse?["ordinaryUsageAllowed"])
         )
     }
 

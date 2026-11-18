@@ -11,6 +11,12 @@ import subprocess
 import sys
 from pathlib import Path
 
+_SCRIPTS_DIR = str(Path(__file__).resolve().parent)
+if _SCRIPTS_DIR not in sys.path:  # pragma: no cover
+    sys.path.insert(0, _SCRIPTS_DIR)
+
+import policy_io
+
 SUPPORTED_LANGUAGES = {"auto", "zh", "en"}
 
 
@@ -94,19 +100,11 @@ def policy_path() -> Path:
 
 
 def configured_language(path: Path | None = None) -> str:
-    path = path or policy_path()
-    try:
-        text = path.read_text(encoding="utf-8")
-    except OSError:
-        return "auto"
-    section = re.search(r"(?ms)^\[ui\]\s*\n(.*?)(?=^\[[^\n]+\]\s*$|\Z)", text)
-    if not section:
-        return "auto"
-    match = re.search(r'(?m)^\s*language\s*=\s*"?([^"\s#]+)"?', section.group(1))
-    if not match:
+    raw = policy_io.read_section_value(path or policy_path(), "ui", "language")
+    if raw is None:
         return "auto"
     try:
-        return normalize_language(match.group(1))
+        return normalize_language(raw)
     except ValueError:
         return "auto"
 
@@ -125,34 +123,14 @@ def resolve_language(path: Path | None = None) -> str:
 
 def set_configured_language(value: str, path: Path | None = None) -> str:
     normalized = normalize_language(value)
-    path = path or policy_path()
-    try:
-        text = path.read_text(encoding="utf-8")
-    except OSError:
-        text = ""
-
-    section_re = re.compile(r"(?ms)^\[ui\]\s*\n(.*?)(?=^\[[^\n]+\]\s*$|\Z)")
-    match = section_re.search(text)
-    line = f'language = "{normalized}"'
-    if match:
-        body = match.group(1)
-        key_re = re.compile(r"(?m)^\s*language\s*=.*$")
-        if key_re.search(body):
-            body = key_re.sub(line, body)
-        else:
-            if body and not body.endswith("\n"):
-                body += "\n"
-            body += line + "\n"
-        text = text[: match.start(1)] + body + text[match.end(1) :]
-    else:
-        if text and not text.endswith("\n"):
-            text += "\n"
-        if text and not text.endswith("\n\n"):
-            text += "\n"
-        text += f"[ui]\n{line}\n"
-
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(text, encoding="utf-8")
+    target = path or policy_path()
+    policy_io.set_section_value(
+        target,
+        "ui",
+        "language",
+        policy_io.format_toml_string(normalized),
+        create_if_missing=True,
+    )
     return normalized
 
 

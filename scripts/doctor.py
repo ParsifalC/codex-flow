@@ -6,10 +6,16 @@ import json
 import os
 import re
 import shutil
+import sqlite3
 import subprocess
 import sys
 from pathlib import Path
 
+_SCRIPTS_DIR = str(Path(__file__).resolve().parent)
+if _SCRIPTS_DIR not in sys.path:  # pragma: no cover
+    sys.path.insert(0, _SCRIPTS_DIR)
+
+import policy_io
 from localization import configured_language, resolve_language, tr
 
 CODEX_HOME = Path(os.environ.get("CODEX_HOME", Path.home() / ".codex"))
@@ -30,30 +36,13 @@ def T(en: str, zh: str) -> str:
 
 
 def policy_value(section: str, key: str, default: str = "") -> str:
-    try:
-        text = POLICY.read_text(encoding="utf-8-sig")
-    except OSError:
-        return default
-    match = re.search(rf"(?ms)^\[{re.escape(section)}\]\s*\n(.*?)(?=^\[[^\n]+\]\s*$|\Z)", text)
-    if not match:
-        return default
-    key_match = re.search(rf"(?m)^\s*{re.escape(key)}\s*=\s*(.*?)\s*$", match.group(1))
-    if not key_match:
-        return default
-    value = re.sub(r"\s+#.*$", "", key_match.group(1)).strip()
-    if len(value) >= 2 and value[0] == value[-1] == '"':
-        value = value[1:-1]
-    return value or default
+    value = policy_io.read_section_value(POLICY, section, key)
+    return value if value else default
 
 
 def root_value(key: str, default: str = "") -> str:
-    try:
-        text = POLICY.read_text(encoding="utf-8-sig")
-    except OSError:
-        return default
-    root = text.split("[", 1)[0]
-    m = re.search(rf"(?m)^\s*{re.escape(key)}\s*=\s*(.*?)\s*$", root)
-    return re.sub(r"\s+#.*$", "", m.group(1)).strip().strip('"') if m else default
+    value = policy_io.read_root_value(POLICY, key)
+    return value if value else default
 
 
 def ok(msg: str) -> None:
@@ -95,7 +84,7 @@ def run_capture(args: list[str]) -> tuple[int, str]:
 
 
 def _check_effort(label_en: str, label_zh: str, value: str) -> None:
-    if value in {"high", "xhigh", "max"}:
+    if value in {"high", "xhigh", "max", "ultra"}:
         ok(T(f"{label_en}: {value}", f"{label_zh}：{value}"))
     else:
         fail(T(f"invalid {label_en}: {value or 'missing'}", f"无效{label_zh}：{value or 'missing'}"))
@@ -171,11 +160,14 @@ def main() -> int:
         (INSTRUCTION_HELPER, "FlowPilot entry helper"),
         (INSTRUCTION_TEMPLATE, "FlowPilot entry template"),
         (STATE_DIR / "strategy_runtime.py", "strategy runtime helper"),
+        (STATE_DIR / "policy_io.py", "policy I/O helper"),
         (STATE_DIR / "strategies/__init__.py", "built-in strategy registry"),
         (STATE_DIR / "strategies/task_budget_runtime.py", "task budget runtime helper"),
         (STATE_DIR / "telemetry_core/latency.py", "latency telemetry helper"),
         (STATE_DIR / "telemetry_core/activity.py", "activity telemetry helper"),
         (STATE_DIR / "telemetry_core/quota_ledger.py", "quota ledger helper"),
+        (STATE_DIR / "analysis.py", "conversation analysis CLI"),
+        (STATE_DIR / "analysis_core/__init__.py", "conversation analysis core"),
         (STATE_DIR / "pets.py", "pet resource helper"),
         (STATE_DIR / "defaults.toml", "release policy defaults"),
         (STATE_DIR / "updater.py", "OTA updater"),
@@ -183,6 +175,10 @@ def main() -> int:
     ]
     for path, label in checks:
         ok(T(f"{label} installed", f"{label} 已安装")) if path.is_file() else fail(T(f"{label} missing", f"缺少 {label}"))
+    if (STATE_DIR / "pet_presets").is_dir():
+        ok(T("pet presets installed", "宠物预设资源已安装"))
+    else:
+        warn(T("pet presets missing", "缺少宠物预设资源"))
 
     section("Prompt Entry", "提示入口")
     entry = _instruction_entry_status()
@@ -347,6 +343,23 @@ def main() -> int:
         else:
             fail(T(f"invalid per-run telemetry retention: {retention or 'missing'}", f"无效单次任务遥测保留配置：{retention or 'missing'}"))
 
+        analysis_enabled = policy_value("analysis", "enabled", "true")
+        analysis_auto = policy_value("analysis", "auto_extract", "false")
+        analysis_timeout = policy_value("analysis", "timeout_seconds", "90")
+        analysis_limit = policy_value("analysis", "daily_call_limit", "60")
+        if analysis_enabled in {"true", "false"}:
+            ok(T(f"conversation analysis: {analysis_enabled} (auto_extract={analysis_auto})", f"对话分析：{analysis_enabled}（auto_extract={analysis_auto}）"))
+        else:
+            fail(T(f"invalid [analysis].enabled: {analysis_enabled}", f"无效 [analysis].enabled：{analysis_enabled}"))
+        if analysis_auto not in {"true", "false"}:
+            fail(T(f"invalid [analysis].auto_extract: {analysis_auto}", f"无效 [analysis].auto_extract：{analysis_auto}"))
+        if not re.fullmatch(r"[1-9]\d*", analysis_timeout or ""):
+            fail(T(f"invalid [analysis].timeout_seconds: {analysis_timeout}", f"无效 [analysis].timeout_seconds：{analysis_timeout}"))
+        if not re.fullmatch(r"\d+", analysis_limit or ""):
+            fail(T(f"invalid [analysis].daily_call_limit: {analysis_limit}", f"无效 [analysis].daily_call_limit：{analysis_limit}"))
+        else:
+            ok(T(f"analysis daily call limit: {analysis_limit}", f"对话分析每日调用上限：{analysis_limit}"))
+
         section("Hooks & Telemetry", "Hooks 与遥测")
         enabled = policy_value("telemetry", "enabled", "true")
         if enabled == "true":
@@ -415,6 +428,26 @@ def main() -> int:
             ok(T("FlowPilot telemetry disabled by policy", "FlowPilot 遥测已由策略禁用"))
         else:
             fail(T(f"invalid telemetry enabled policy: {enabled or 'missing'}", f"无效遥测启用配置：{enabled or 'missing'}"))
+
+        ledger_db = STATE_DIR / "telemetry" / "quota_ledger.db"
+        if ledger_db.is_file():
+            conn: sqlite3.Connection | None = None
+            try:
+                conn = sqlite3.connect(f"file:{ledger_db}?mode=ro", uri=True, timeout=2.0)
+                row = conn.execute("PRAGMA quick_check").fetchone()
+                status_text = str(row[0]) if row else "unknown"
+                if status_text == "ok":
+                    ok(T("quota ledger SQLite integrity: ok", "额度账本 SQLite 完整性：ok"))
+                else:
+                    fail(T(f"quota ledger SQLite quick_check failed: {status_text}", f"额度账本 SQLite 检查失败：{status_text}"))
+            except sqlite3.Error as exc:
+                fail(T(f"quota ledger SQLite unreadable: {exc}", f"额度账本 SQLite 不可读：{exc}"))
+            finally:
+                if conn is not None:
+                    try:
+                        conn.close()
+                    except sqlite3.Error:
+                        pass
 
         if CONFIG.is_file() and worker_model and worker_model != "unknown":
             try:

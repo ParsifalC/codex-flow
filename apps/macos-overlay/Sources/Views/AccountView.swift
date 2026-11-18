@@ -221,6 +221,17 @@ public struct AccountView: View {
                     )
                     .frame(maxWidth: 190, alignment: .trailing)
                 }
+                if let workspace = value.workspaceName, !workspace.isEmpty {
+                    HoverRevealText(
+                        workspace,
+                        font: .system(size: 10.5, weight: .medium),
+                        foregroundColor: OverlayTheme.muted,
+                        lineLimit: 1,
+                        privacyBlur: state.isPrivacyMode,
+                        popoverWidth: 260
+                    )
+                    .frame(maxWidth: 190, alignment: .trailing)
+                }
             }
         }
 
@@ -455,9 +466,23 @@ public struct AccountView: View {
 
     private func accountFactsCard(_ value: AccountSnapshot) -> some View {
         VStack(spacing: 14) {
+            if let workspace = value.workspaceName, !workspace.isEmpty {
+                factRow(L("Workspace", "工作区"), workspace)
+            }
+            if let ordinaryAllowed = value.ordinaryUsageAllowed {
+                factRow(L("Ordinary usage", "常规用量权限"), booleanStatus(ordinaryAllowed, trueText: L("Allowed", "允许"), falseText: L("Blocked", "受限")))
+            }
             factRow(L("Rate limit state", "限额状态"), rateLimitStateDisplay(value))
             factRow(L("Spend control", "消费控制"), booleanStatus(value.spendControlReached, trueText: L("Reached", "已触发"), falseText: L("Normal", "正常")))
             factRow(L("OpenAI auth", "OpenAI 认证"), booleanStatus(value.requiresOpenAIAuth, trueText: L("Required", "需要"), falseText: L("Not required", "不需要")))
+            if let analysisUsage = state.analysisGlobalUsage, analysisUsage.totalCalls > 0 || analysisUsage.dailyCallLimit > 0 {
+                factRow(
+                    L("Analysis calls (separate)", "对话分析调用（独立统计）"),
+                    analysisUsage.dailyCallLimit > 0
+                        ? "\(analysisUsage.todayCalls)/\(analysisUsage.dailyCallLimit) · \(L("total", "累计")) \(analysisUsage.totalCalls)"
+                        : "\(analysisUsage.todayCalls) · \(L("total", "累计")) \(analysisUsage.totalCalls)"
+                )
+            }
             factRow(L("Last refreshed", "最后刷新"), formatAccountDate(value.fetchedAt))
         }
 
@@ -486,16 +511,19 @@ public struct AccountView: View {
         isLoading = true
         errorMessage = nil
         DispatchQueue.global(qos: .userInitiated).async {
+            let usageSummary = AnalysisScriptClient.loadGlobalUsage()
             do {
                 let value = try AccountSnapshotService.load()
                 DispatchQueue.main.async {
                     snapshot = value
+                    if let usageSummary { state.analysisGlobalUsage = usageSummary }
                     isLoading = false
                     hasLoaded = true
                     errorMessage = nil
                 }
             } catch {
                 DispatchQueue.main.async {
+                    if let usageSummary { state.analysisGlobalUsage = usageSummary }
                     errorMessage = error.localizedDescription
                     isLoading = false
                     hasLoaded = true
@@ -511,12 +539,15 @@ public struct AccountView: View {
         case "plus": return "Plus"
         case "pro": return "Pro"
         case "prolite": return "Pro Lite"
+        case "promax": return "Pro Max"
         case "team": return "Team"
         case "business", "self_serve_business_prolite", "self_serve_business_usage_based": return "Business"
         case "enterprise", "enterprise_cbp_automation", "enterprise_cbp_usage_based", "ent26": return "Enterprise"
         case "edu": return "Edu"
         case "edu_plus": return "Edu Plus"
         case "edu_pro": return "Edu Pro"
+        case "sci": return "Sci"
+        case "sci_plus": return "Sci Plus"
         case "unknown": return L("Unknown", "未知")
         case .some(let value): return value.replacingOccurrences(of: "_", with: " ").capitalized
         case .none: return L("Not reported", "未返回")
@@ -528,6 +559,7 @@ public struct AccountView: View {
         case "chatgpt": return "ChatGPT"
         case "apiKey": return "API Key"
         case "amazonBedrock": return "Bedrock"
+        case "gcp": return "GCP"
         default: return raw ?? L("Account", "账户")
         }
     }

@@ -69,3 +69,10 @@ check_interval_hours = 24
 notify_cli = true
 notify_app = true
 auto_install = true
+
+[analysis]
+enabled = true
+auto_extract = false
+model = "auto"
+timeout_seconds = 90
+daily_call_limit = 60

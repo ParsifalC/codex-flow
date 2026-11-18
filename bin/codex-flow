@@ -94,6 +94,12 @@ case "$cmd" in
     [[ -f "$pets_script" ]] || fail "$(cf_t 'pet helper is missing; reinstall codex-flow' '宠物组件缺失，请重新安装 codex-flow')"
     exec python3 "$pets_script" "$@"
     ;;
+  analysis)
+    shift
+    analysis_script="$(script_path analysis.py 2>/dev/null || true)"
+    [[ -f "$analysis_script" ]] || fail "$(cf_t 'analysis backend is missing; reinstall codex-flow' '对话分析后端缺失，请重新安装 codex-flow')"
+    exec python3 "$analysis_script" "$@"
+    ;;
   strategy)
     shift
     strategy_script="$(script_path strategy_runtime.py 2>/dev/null || true)"

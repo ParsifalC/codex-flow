@@ -21,6 +21,7 @@ from .app_server import (
     merge_usage,
     quota_delta,
     quota_windows,
+    rate_limits_account_id,
     session_index_metadata,
     transcript_turn_quota,
     transcript_turn_started_at,
@@ -1106,13 +1107,16 @@ def collect_hook(event: dict[str, Any]) -> None:
                 run.setdefault("parent", {})["model"] = event.get("model")
             with AppServer() as server:
                 sample_time_before = now_ms()
-                raw_before = quota_windows(server.rate_limits()) if server.available else []
+                limits_before = server.rate_limits() if server.available else None
+                raw_before = quota_windows(limits_before) if limits_before is not None else []
                 run["quota_before"] = [
                     {**w, "sampled_at_ms": sample_time_before} for w in raw_before
                 ]
                 try:
                     from .quota_ledger import db_session, record_observation, resolve_account_id
-                    resolved_account = resolve_account_id(event.get("account_id"))
+                    resolved_account = resolve_account_id(
+                        event.get("account_id") or rate_limits_account_id(limits_before)
+                    )
                     for w in run["quota_before"]:
                         if w.get("window_duration_mins") == 10080 and isinstance(w.get("used_percent"), (int, float)):
                             with db_session() as db_conn:
@@ -1351,7 +1355,8 @@ def collect_hook(event: dict[str, Any]) -> None:
                 else None,
             )
             sample_time_after = now_ms()
-            raw_after = quota_windows(server.rate_limits()) if server.available else []
+            limits_after = server.rate_limits() if server.available else None
+            raw_after = quota_windows(limits_after) if limits_after is not None else []
             quota_after = [
                 {**w, "sampled_at_ms": sample_time_after} for w in raw_after
             ]
@@ -1393,7 +1398,9 @@ def collect_hook(event: dict[str, Any]) -> None:
             )
             try:
                 from .quota_ledger import db_session, record_observation, export_quota_summary, resolve_account_id
-                resolved_account = resolve_account_id(event.get("account_id"))
+                resolved_account = resolve_account_id(
+                    event.get("account_id") or rate_limits_account_id(limits_after)
+                )
                 for w in quota_after if run.get("quota_after_source") != "transcript_estimate" else []:
                     if w.get("window_duration_mins") == 10080 and isinstance(w.get("used_percent"), (int, float)):
                         with db_session() as db_conn:

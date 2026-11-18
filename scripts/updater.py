@@ -31,6 +31,12 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Iterable
 
+_SCRIPTS_DIR = str(Path(__file__).resolve().parent)
+if _SCRIPTS_DIR not in sys.path:  # pragma: no cover
+    sys.path.insert(0, _SCRIPTS_DIR)
+
+import policy_io
+
 REPO = "ParsifalC/codex-flow"
 STATE_SCHEMA = 2
 MANIFEST_SCHEMA = 1
@@ -193,55 +199,16 @@ def platform_key() -> str:
 
 
 def _simple_toml_value(text: str, section: str, key: str) -> str | None:
-    section_match = re.search(
-        rf"(?ms)^\[{re.escape(section)}\]\s*\n(.*?)(?=^\[[^\n]+\]\s*$|\Z)", text
-    )
-    if not section_match:
-        return None
-    key_match = re.search(rf"(?m)^\s*{re.escape(key)}\s*=\s*(.*?)\s*$", section_match.group(1))
-    if not key_match:
-        return None
-    value = re.sub(r"\s+#.*$", "", key_match.group(1)).strip()
-    if len(value) >= 2 and value[0] == value[-1] == '"':
-        value = value[1:-1]
-    return value
+    return policy_io.read_section_value_from_text(text, section, key)
 
 
 def _as_bool(value: str | None, fallback: bool) -> bool:
-    if value is None:
-        return fallback
-    return value.strip().lower() in {"1", "true", "yes", "on"}
+    return policy_io.parse_bool_scalar(value, fallback)
 
 
 def set_policy_value(path: Path, section: str, key: str, value: str, *, quote: bool = True) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    if not path.exists():
-        formatted_val = f'"{value}"' if quote else value
-        atomic_write_text(path, f"[{section}]\n{key} = {formatted_val}\n")
-        return
-    text = path.read_text(encoding="utf-8-sig")
-    section_match = re.search(
-        rf"(?ms)^\[{re.escape(section)}\]\s*\n(.*?)(?=^\[[^\n]+\]\s*$|\Z)", text
-    )
-    formatted_val = f'"{value}"' if quote else value
-    line = f"{key} = {formatted_val}"
-    if section_match:
-        body = section_match.group(1)
-        key_re = re.compile(rf"(?m)^\s*{re.escape(key)}\s*=.*$")
-        if key_re.search(body):
-            body = key_re.sub(line, body)
-        else:
-            if body and not body.endswith("\n"):
-                body += "\n"
-            body += line + "\n"
-        text = text[: section_match.start(1)] + body + text[section_match.end(1):]
-    else:
-        if text and not text.endswith("\n"):
-            text += "\n"
-        if text and not text.endswith("\n\n"):
-            text += "\n"
-        text += f"[{section}]\n{line}\n"
-    atomic_write_text(path, text)
+    rendered = policy_io.format_toml_string(value) if quote else value
+    policy_io.set_section_value(path, section, key, rendered, create_if_missing=True)
 
 
 @dataclass
@@ -946,6 +913,7 @@ def _snapshot(current: str) -> Path:
     }
     instruction_presence: dict[str, bool] = {}
     for name in (
+        "policy_io.py",
         "updater.py",
         "update_runtime_config.py",
         "telemetry.py",
@@ -957,6 +925,7 @@ def _snapshot(current: str) -> Path:
         "pets.py",
         "doctor.py",
         "strategy_runtime.py",
+        "analysis.py",
         "flow-pilot-instructions.md",
         "instructions-state.json",
     ):
@@ -966,7 +935,7 @@ def _snapshot(current: str) -> Path:
         if path.exists():
             shutil.copy2(path, managed / name)
     atomic_write_json(managed / "instructions-presence.json", instruction_presence)
-    for name in ("strategies", "telemetry_core", "pet_presets"):
+    for name in ("strategies", "telemetry_core", "analysis_core", "pet_presets"):
         path = _state_dir() / name
         if path.exists():
             shutil.copytree(path, managed / name)
@@ -1145,6 +1114,7 @@ def _sync_managed_runtime(package_root: Path) -> None:
     state.mkdir(parents=True, exist_ok=True)
     scripts = package_root / "scripts"
     for name in (
+        "policy_io.py",
         "updater.py",
         "update_runtime_config.py",
         "telemetry.py",
@@ -1156,14 +1126,21 @@ def _sync_managed_runtime(package_root: Path) -> None:
         "pets.py",
         "doctor.py",
         "strategy_runtime.py",
+        "analysis.py",
     ):
         src = scripts / name
         if src.exists():
             _atomic_copy(src, state / name, executable=True)
-    for name in ("strategies", "telemetry_core", "pet_presets"):
+    for name in ("strategies", "telemetry_core", "analysis_core", "pet_presets"):
         src = scripts / name
         if src.exists():
             _replace_dir(src, state / name)
+    if (state / "pets.py").is_file() and (scripts / "pet_presets").is_dir():
+        subprocess.run(
+            [sys.executable, str(state / "pets.py"), "--home", str(_codex_home()), "seed"],
+            check=True,
+            env=os.environ.copy(),
+        )
     defaults = package_root / "policy" / "defaults.toml"
     if defaults.exists():
         _atomic_copy(defaults, state / "defaults.toml")
@@ -1309,11 +1286,11 @@ def _ensure_current_version_package(version: str) -> Path | None:
             (staging / "VERSION").write_text(version + "\n", encoding="utf-8")
             scripts = staging / "scripts"
             scripts.mkdir(parents=True)
-            for name in ("updater.py", "update_runtime_config.py", "telemetry.py", "manage-hooks.py", "manage-instructions.py", "menu.py", "localization.py", "ui.py", "pets.py", "doctor.py", "strategy_runtime.py"):
+            for name in ("policy_io.py", "updater.py", "update_runtime_config.py", "telemetry.py", "manage-hooks.py", "manage-instructions.py", "menu.py", "localization.py", "ui.py", "pets.py", "doctor.py", "strategy_runtime.py", "analysis.py"):
                 src = _state_dir() / name
                 if src.exists():
                     shutil.copy2(src, scripts / name)
-            for name in ("strategies", "telemetry_core", "pet_presets"):
+            for name in ("strategies", "telemetry_core", "analysis_core", "pet_presets"):
                 src = _state_dir() / name
                 if src.exists():
                     shutil.copytree(src, scripts / name)

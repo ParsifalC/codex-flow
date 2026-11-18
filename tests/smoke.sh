@@ -62,6 +62,16 @@ printf '%s\n' "$disabled_output"
 [[ -f "$CODEX_HOME/codex-flow/version" ]]
 [[ -f "$CODEX_HOME/codex-flow/defaults.toml" ]]
 [[ -f "$CODEX_HOME/codex-flow/telemetry.py" ]]
+[[ -f "$CODEX_HOME/codex-flow/policy_io.py" ]]
+[[ -f "$CODEX_HOME/codex-flow/analysis.py" ]]
+[[ -d "$CODEX_HOME/codex-flow/analysis_core" ]]
+python3 -m py_compile \
+  "$CODEX_HOME/codex-flow/policy_io.py" \
+  "$CODEX_HOME/codex-flow/analysis.py" \
+  "$CODEX_HOME/codex-flow/analysis_core/__init__.py" \
+  "$CODEX_HOME/codex-flow/analysis_core/service.py" \
+  "$CODEX_HOME/codex-flow/analysis_core/store.py" \
+  "$CODEX_HOME/codex-flow/analysis_core/model.py"
 [[ -f "$CODEX_HOME/codex-flow/strategy_runtime.py" ]]
 [[ -d "$CODEX_HOME/codex-flow/strategies" ]]
 [[ -f "$CODEX_HOME/codex-flow/strategies/lifecycle_runtime.py" ]]
@@ -121,6 +131,8 @@ grep -Fq 'resolved_model = "gpt-5.6-luna"' "$CODEX_HOME/codex-flow.toml"
 grep -Fq 'enabled = true' "$CODEX_HOME/codex-flow.toml"
 grep -Fq 'notifications = false' "$CODEX_HOME/codex-flow.toml"
 grep -Fq 'retention_days = 30' "$CODEX_HOME/codex-flow.toml"
+grep -Fq '[analysis]' "$CODEX_HOME/codex-flow.toml"
+grep -Fq 'daily_call_limit = 60' "$CODEX_HOME/codex-flow.toml"
 grep -Fq '`direct` — do not spawn or delegate to subagents for this task.' "$CODEX_HOME/skills/flow-pilot/SKILL.md"
 grep -Fq '`delegate` — use subagent delegation for execution when the runtime supports it' "$CODEX_HOME/skills/flow-pilot/SKILL.md"
 grep -Fq 'Strategy and routing are orthogonal.' "$CODEX_HOME/skills/flow-pilot/SKILL.md"
@@ -145,6 +157,13 @@ grep -Fxq "$(cat "$ROOT_DIR/VERSION")" "$CODEX_HOME/codex-flow/version"
 
 codex-flow status
 codex-flow help | grep -Fq 'pets install'
+codex-flow help | grep -Fq 'analysis '
+codex-flow analysis usage-summary --codex-home "$CODEX_HOME" > "$TMP/analysis-usage.json"
+python3 - "$TMP/analysis-usage.json" <<'PY'
+import json, sys
+d = json.load(open(sys.argv[1]))
+assert d["total_calls"] == 0 and d["daily_call_limit"] == 60, d
+PY
 
 # Pet installation stays inside the isolated CODEX_HOME and survives selection changes.
 PET_SOURCE="$TMP/pet-source"
@@ -212,6 +231,10 @@ printf '%s\n' "$doctor_output"
 [[ "$doctor_output" == *"FlowPilot lifecycle hooks installed"* ]]
 [[ "$doctor_output" == *"task budget runtime helper installed"* ]]
 [[ "$doctor_output" == *"latency telemetry helper installed"* ]]
+[[ "$doctor_output" == *"policy I/O helper installed"* ]]
+[[ "$doctor_output" == *"conversation analysis CLI installed"* ]]
+[[ "$doctor_output" == *"conversation analysis core installed"* ]]
+[[ "$doctor_output" == *"conversation analysis: true (auto_extract=false)"* ]]
 [[ "$doctor_output" == *"thread-attributed telemetry may be unavailable"* ]]
 [[ "$doctor_output" == *"FlowPilot hook authorization: approval required"* ]]
 [[ "$doctor_output" == *"Installed with action required"* ]]

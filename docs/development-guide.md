@@ -139,7 +139,8 @@ curl -fsS http://127.0.0.1:8787/healthz
 | --- | --- | --- |
 | 策略解析、路由、ExecutionPlan | `scripts/strategy_runtime.py`、`scripts/strategies/*.py` | `tests/strategy-runtime.sh`，必要时 `tests/test_shared_strategy_lifecycle.py` |
 | ledger、phase、lifecycle、work unit | `scripts/strategies/{task_budget_runtime,task_phase_runtime,lifecycle_runtime,work_unit_runtime}.py` | `tests/test_task_phase_runtime.py`、`tests/task-budget-runtime.sh`、`tests/lifecycle-runtime.sh`、`tests/work-unit-runtime.sh` |
-| 遥测采集、查询、配额或修复 | `scripts/telemetry.py`、`scripts/telemetry_core/` | 对应 `tests/*telemetry*.sh` 和 `test_quota_ledger.py` |
+| 遥测采集、查询、配额或修复 | `scripts/telemetry.py`、`scripts/telemetry_core/`、`scripts/policy_io.py` | 对应 `tests/*telemetry*.sh`、`test_quota_ledger.py` 和 `test_codex_protocol_alignment.py` |
+| 对话分析、Skill 提炼与 TOML 解析 | `scripts/analysis.py`、`scripts/analysis_core/`、`scripts/policy_io.py` | `test_analysis_core.py`、`test_analysis_runner.py`、`test_policy_io.py` |
 | CLI、安装、全局入口 | `packaging/pypi/`、`bin/`、`install.sh`、`scripts/manage-instructions.py` | `tests/smoke.sh`、`tests/test_instructions.py`，再做 `bash -n` |
 | MCP 协议、tool/resource 或 widget | `apps/chatgpt-mcp/` | `tests/chatgpt-mcp.sh` |
 | SwiftUI/AppKit、IPC、overlay 数据展示 | `apps/macos-overlay/Sources/`、`Tests/` | `apps/macos-overlay/build.sh` 和该目录的 Swift 测试 |

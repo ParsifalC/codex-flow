@@ -11,7 +11,12 @@ sys.path.insert(0, str(ROOT / "scripts"))
 
 from analysis_core.source import SourceError, parse_transcript
 from analysis_core.store import AnalysisStore
-from analysis_core.service import AnalysisService
+from analysis_core.service import (
+    AnalysisError,
+    AnalysisService,
+    analysis_usage_summary,
+    resolve_session_context,
+)
 
 
 def metadata(turn_id, kinds, create_time=1):
@@ -374,6 +379,102 @@ class ServiceTests(unittest.TestCase):
         job = service.store.jobs_for_turn("turn-1", "requirement")[0]
         self.assertEqual(job["status"], "pending")
         self.assertEqual(job["attempts"], 1)
+
+    def test_auto_extract_false_skips_sync_enqueue_but_allows_manual_actions(self):
+        service = self.configure(
+            transcript_rows(rows=(
+                message("u1", "turn-1", "user", "request"),
+                message("f1", "turn-1", "assistant", "final", phase="final_answer"),
+            )),
+            auto_extract=False,
+        )
+        self.addCleanup(service.close)
+        self.assertEqual(service.store.jobs_for_turn("turn-1"), [])
+        self.assertEqual(service.store.snapshot()["turns"][0]["requirement"]["status"], "not_analyzed")
+        service.analyze_turn("turn-1")
+        self.assertEqual(len(service.store.jobs_for_turn("turn-1")), 2)
+        service.work_once()
+        service.work_once()
+        self.assertEqual(service.store.snapshot()["turns"][0]["requirement"]["status"], "succeeded")
+
+    def test_pause_resume_and_daily_call_limit_enforce_budget(self):
+        service = self.configure(
+            transcript_rows(rows=(
+                message("u1", "turn-1", "user", "request"),
+                message("f1", "turn-1", "assistant", "final", phase="final_answer"),
+            )),
+            daily_call_limit=1,
+        )
+        self.addCleanup(service.close)
+        paused_snapshot = service.pause()
+        self.assertTrue(paused_snapshot["paused"])
+        self.assertIsNone(service.work_once())
+        self.assertEqual(service.runner.calls, [])
+
+        resumed_snapshot = service.resume()
+        self.assertFalse(resumed_snapshot["paused"])
+        service.work_once()
+        self.assertEqual(len(service.runner.calls), 1)
+        service.work_once()
+        self.assertEqual(len(service.runner.calls), 1)
+        snap = service.store.snapshot()
+        self.assertEqual(snap["usage"]["today_calls"], 1)
+        self.assertEqual(snap["usage"]["daily_call_limit"], 1)
+        self.assertEqual(snap["turns"][0]["summary"]["status"], "failed")
+        self.assertEqual(snap["turns"][0]["summary"]["error"], "daily_limit_exceeded")
+
+    def test_install_skill_validates_protects_flow_pilot_and_rejects_symlinks(self):
+        service = self.configure(transcript_rows(rows=(message("u1", "turn-1", "user", "request"),)))
+        self.addCleanup(service.close)
+        service.extract_skill("turn-1")
+        service.work_once()
+        service.work_once()
+        codex_home = self.root / "codex-home"
+        codex_home.mkdir()
+
+        installed = service.install_skill("turn-1", codex_home=codex_home)
+        self.assertEqual(installed["name"], "candidate")
+        skill_path = codex_home / "skills" / "candidate" / "SKILL.md"
+        self.assertTrue(skill_path.is_file())
+        self.assertIn("name:", skill_path.read_text(encoding="utf-8"))
+
+        with self.assertRaises(AnalysisError):
+            service.install_skill(name="flow-pilot", description="x", markdown="# blocked", codex_home=codex_home)
+
+        symlink_dir = codex_home / "skills" / "evil-link"
+        outside = self.root / "outside"
+        outside.mkdir()
+        symlink_dir.symlink_to(outside)
+        with self.assertRaises(AnalysisError):
+            service.install_skill(name="evil-link", description="x", markdown="# evil", codex_home=codex_home)
+
+    def test_usage_summary_and_resolve_session_context(self):
+        codex_home = self.root / "codex-home"
+        sessions_dir = codex_home / "sessions" / "2026"
+        sessions_dir.mkdir(parents=True)
+        session_file = sessions_dir / "rollout-session-xyz.jsonl"
+        write_jsonl(session_file, transcript_rows("session-xyz", rows=(message("u1", "t1", "user", "hi"),)))
+        (codex_home / "codex-flow.toml").write_text(
+            'schema_version = 4\n[worker]\nresolved_model = "gpt-6-luna"\n[analysis]\nenabled = true\nauto_extract = false\nmodel = "auto"\ndaily_call_limit = 25\n',
+            encoding="utf-8",
+        )
+        resolved = resolve_session_context("session-xyz", codex_home=codex_home)
+        self.assertEqual(resolved["model"], "gpt-6-luna")
+        self.assertFalse(resolved["auto_extract"])
+        self.assertEqual(resolved["daily_call_limit"], 25)
+        self.assertEqual(Path(resolved["transcript"]).resolve(), session_file.resolve())
+
+        s1 = Path(resolved["state_dir"])
+        svc = AnalysisService.configure(s1, session_file, "session-xyz", resolved["model"], auto_extract=True, daily_call_limit=25)
+        svc.runner = FakeRunner()
+        svc.work_once()
+        svc.close()
+
+        summary = analysis_usage_summary(codex_home / "codex-flow" / "analysis", codex_home=codex_home)
+        self.assertEqual(summary["sessions_count"], 1)
+        self.assertEqual(summary["total_calls"], 1)
+        self.assertEqual(summary["today_calls"], 1)
+        self.assertEqual(summary["daily_call_limit"], 25)
 
 
 if __name__ == "__main__":

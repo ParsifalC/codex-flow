@@ -46,6 +46,7 @@ jobs:
           python3 -m py_compile scripts/telemetry.py
           python3 -m py_compile scripts/menu.py
           python3 -m py_compile scripts/pets.py
+          python3 -m py_compile scripts/policy_io.py
           python3 -m py_compile scripts/doctor.py
           python3 -m py_compile scripts/ui.py
           python3 -m py_compile scripts/localization.py
@@ -107,8 +108,8 @@ jobs:
         run: bash tests/telemetry.sh
       - name: Install pytest for unit suites
         run: python3 -m pip install pytest
-      - name: Activity, Petdex, and Quota Ledger pytest suites
-        run: python3 -m pytest tests/test_activity.py tests/test_pets.py tests/test_quota_ledger.py -q
+      - name: Activity, Petdex, Quota Ledger, Policy I/O, Hook Trust, and Protocol Alignment pytest suites
+        run: python3 -m pytest tests/test_activity.py tests/test_pets.py tests/test_quota_ledger.py tests/test_policy_io.py tests/test_hook_trust.py tests/test_codex_protocol_alignment.py -q
       - name: Conversation analysis backend tests
         run: PYTHONPATH=scripts:tests python3 -m unittest discover -s tests -p 'test_analysis_*.py'
       - name: Instruction & worker correlation unit tests

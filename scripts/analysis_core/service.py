@@ -2,12 +2,30 @@
 from __future__ import annotations
 
 import json
+import os
+import re
+import sqlite3
+import sys
+import tempfile
 import threading
 import time
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Dict, Iterable, List, Optional
 
-from .model import CodexExecRunner, ModelError
+try:
+    import policy_io
+    from telemetry_core.app_server import discover_codex_runtime
+    from telemetry_core.common import safe_key_part
+except ImportError:  # pragma: no cover
+    _SCRIPTS_DIR = str(Path(__file__).resolve().parents[1])
+    if _SCRIPTS_DIR not in sys.path:
+        sys.path.insert(0, _SCRIPTS_DIR)
+    import policy_io
+    from telemetry_core.app_server import discover_codex_runtime
+    from telemetry_core.common import safe_key_part
+
+from .model import CodexExecRunner, ModelError, normalize_skill
 from .source import SourceError, Transcript, TranscriptMessage, parse_transcript
 from .store import AnalysisStore
 
@@ -56,6 +74,224 @@ def _safe_error(error: Exception) -> Dict[str, str]:
     return {"code": code, "message": code}
 
 
+def _default_codex_home(codex_home: Optional[Path] = None) -> Path:
+    if codex_home is not None:
+        return Path(codex_home).expanduser().resolve()
+    return Path(os.environ.get("CODEX_HOME", Path.home() / ".codex")).expanduser().resolve()
+
+
+def _default_policy_paths(codex_home: Path, defaults_path: Optional[Path] = None) -> List[Path]:
+    paths: List[Path] = [codex_home / "codex-flow.toml"]
+    if defaults_path is not None:
+        paths.append(Path(defaults_path).expanduser().resolve())
+    paths.append(codex_home / "codex-flow" / "defaults.toml")
+    paths.append(Path(__file__).resolve().parents[2] / "policy" / "defaults.toml")
+    return paths
+
+
+def resolve_analysis_model(
+    model: str,
+    *,
+    codex_home: Optional[Path] = None,
+    defaults_path: Optional[Path] = None,
+) -> str:
+    cleaned = str(model or "").strip()
+    if cleaned and cleaned.lower() != "auto":
+        return cleaned
+    home = _default_codex_home(codex_home)
+    for path in _default_policy_paths(home, defaults_path):
+        candidate = (
+            policy_io.read_section_value(path, "worker", "resolved_model")
+            or policy_io.read_section_value(path, "models", "worker_model")
+        )
+        if candidate and candidate.lower() != "auto":
+            return candidate
+    return "gpt-5.6-luna"
+
+
+def _find_transcript_in_home(session_id: str, codex_home: Path) -> Optional[str]:
+    sid = str(session_id or "").strip()
+    if not sid:
+        return None
+    sessions_dir = codex_home / "sessions"
+    if not sessions_dir.is_dir():
+        return None
+    try:
+        matches = list(sessions_dir.glob(f"**/*{sid}*.jsonl"))
+        if matches:
+            matches.sort(key=lambda p: p.stat().st_mtime, reverse=True)
+            return str(matches[0].resolve())
+    except (OSError, UnicodeError):
+        pass
+    return None
+
+
+def resolve_session_context(
+    session_id: str,
+    *,
+    codex_home: Optional[Path] = None,
+    defaults_path: Optional[Path] = None,
+) -> Dict[str, Any]:
+    """Resolve policy defaults, transcript path, and isolated state dir for one session."""
+    sid = str(session_id or "").strip()
+    if not sid:
+        raise AnalysisError("invalid_session_id")
+    home = _default_codex_home(codex_home)
+    paths = _default_policy_paths(home, defaults_path)
+    policy_path = next((p for p in paths if p.is_file()), paths[0])
+
+    enabled = True
+    auto_extract = False
+    raw_model = "auto"
+    timeout_seconds = 90
+    daily_call_limit = 60
+    for path in paths:
+        if not path.is_file():
+            continue
+        if policy_io.read_section_value(path, "analysis", "enabled") is not None:
+            enabled = policy_io.read_section_bool(path, "analysis", "enabled", enabled)
+            break
+    for path in paths:
+        if not path.is_file():
+            continue
+        if policy_io.read_section_value(path, "analysis", "auto_extract") is not None:
+            auto_extract = policy_io.read_section_bool(path, "analysis", "auto_extract", auto_extract)
+            break
+    for path in paths:
+        if not path.is_file():
+            continue
+        val = policy_io.read_section_value(path, "analysis", "model")
+        if val:
+            raw_model = val
+            break
+    for path in paths:
+        if not path.is_file():
+            continue
+        val = policy_io.read_section_value(path, "analysis", "timeout_seconds")
+        if val:
+            parsed = policy_io.read_section_int(path, "analysis", "timeout_seconds", timeout_seconds)
+            if parsed > 0:
+                timeout_seconds = parsed
+            break
+    for path in paths:
+        if not path.is_file():
+            continue
+        val = policy_io.read_section_value(path, "analysis", "daily_call_limit")
+        if val is not None:
+            parsed = policy_io.read_section_int(path, "analysis", "daily_call_limit", daily_call_limit)
+            daily_call_limit = max(0, parsed)
+            break
+
+    discovered_codex, _ = discover_codex_runtime()
+    codex_bin = str(discovered_codex) if discovered_codex is not None else "codex"
+    state_dir = (home / "codex-flow" / "analysis" / "sessions" / safe_key_part(sid)).resolve()
+    return {
+        "session_id": sid,
+        "codex_home": str(home),
+        "policy_path": str(policy_path),
+        "state_dir": str(state_dir),
+        "transcript": _find_transcript_in_home(sid, home),
+        "enabled": bool(enabled),
+        "auto_extract": bool(auto_extract),
+        "model": resolve_analysis_model(raw_model, codex_home=home, defaults_path=defaults_path),
+        "timeout_seconds": timeout_seconds,
+        "daily_call_limit": daily_call_limit,
+        "codex_bin": codex_bin,
+    }
+
+
+def analysis_usage_summary(
+    analysis_root: Optional[Path] = None,
+    *,
+    codex_home: Optional[Path] = None,
+) -> Dict[str, Any]:
+    """Aggregate read-only conversation analysis call counts across all session DBs."""
+    home = _default_codex_home(codex_home)
+    root = Path(analysis_root).expanduser().resolve() if analysis_root else (home / "codex-flow" / "analysis").resolve()
+    today = datetime.now(timezone.utc).strftime("%Y-%m-%d")
+
+    candidates: List[Path] = []
+    seen: set[Path] = set()
+    for pattern in ("analysis.sqlite3", "sessions/*/analysis.sqlite3", "*/analysis.sqlite3"):
+        for candidate in root.glob(pattern):
+            resolved = candidate.resolve()
+            if resolved.is_file() and resolved not in seen:
+                seen.add(resolved)
+                candidates.append(resolved)
+
+    totals = {
+        "sessions_count": 0,
+        "requirement_calls": 0,
+        "summary_calls": 0,
+        "skill_calls": 0,
+        "successful_calls": 0,
+        "failed_calls": 0,
+        "total_calls": 0,
+        "today_calls": 0,
+        "daily_call_limit": 0,
+    }
+    for path in _default_policy_paths(home):
+        if path.is_file() and policy_io.read_section_value(path, "analysis", "daily_call_limit") is not None:
+            totals["daily_call_limit"] = max(0, policy_io.read_section_int(path, "analysis", "daily_call_limit", 0))
+            break
+
+    for db_path in candidates:
+        conn: Optional[sqlite3.Connection] = None
+        try:
+            conn = sqlite3.connect(f"file:{db_path}?mode=ro", uri=True, timeout=2.0)
+            rows = conn.execute("SELECT key, value FROM meta WHERE key IN ('usage', 'daily_usage', 'config')").fetchall()
+            meta = {key: json.loads(raw) for key, raw in rows if isinstance(raw, str)}
+            usage = meta.get("usage") if isinstance(meta.get("usage"), dict) else {}
+            daily = meta.get("daily_usage") if isinstance(meta.get("daily_usage"), dict) else {}
+            totals["sessions_count"] += 1
+            for field in (
+                "requirement_calls",
+                "summary_calls",
+                "skill_calls",
+                "successful_calls",
+                "failed_calls",
+                "total_calls",
+            ):
+                totals[field] += int(usage.get(field, 0) or 0)
+            if daily.get("date") == today:
+                totals["today_calls"] += max(0, int(daily.get("calls", 0) or 0))
+        except (OSError, sqlite3.Error, ValueError, TypeError):
+            continue
+        finally:
+            if conn is not None:
+                try:
+                    conn.close()
+                except sqlite3.Error:
+                    pass
+    return totals
+
+
+def _parse_frontmatter(markdown: str) -> Dict[str, str]:
+    match = re.match(r"\A---[ \t]*\r?\n(.*?)\r?\n---[ \t]*(?:\r?\n|$)", markdown, flags=re.DOTALL)
+    if not match:
+        return {}
+    result: Dict[str, str] = {}
+    for line in match.group(1).splitlines():
+        if ":" not in line:
+            continue
+        key, raw = line.split(":", 1)
+        cleaned_key = key.strip().lower()
+        if cleaned_key not in {"name", "description"}:
+            continue
+        val = raw.strip()
+        if val.startswith('"'):
+            try:
+                parsed = json.loads(val)
+                if isinstance(parsed, str):
+                    val = parsed
+            except ValueError:
+                val = val.strip('"')
+        elif val.startswith("'"):
+            val = val.strip("'")
+        result[cleaned_key] = val
+    return result
+
+
 class AnalysisService:
     def __init__(self, state_dir: Path, *, runner: Optional[Any] = None, session_id: Optional[str] = None):
         self.state_dir = Path(state_dir).expanduser().resolve()
@@ -77,18 +313,23 @@ class AnalysisService:
         max_attempts: int = 2,
         max_context_chars: int = 32000,
         enabled: bool = True,
+        auto_extract: bool = True,
+        daily_call_limit: int = 0,
     ) -> "AnalysisService":
         service = cls(state_dir, session_id=session_id)
+        resolved_model = resolve_analysis_model(model, codex_home=auth_home)
         config = {
             "transcript": str(Path(transcript).expanduser().resolve()),
             "session_id": session_id,
-            "model": model,
+            "model": resolved_model,
             "auth_home": str(Path(auth_home).expanduser().resolve()) if auth_home else None,
             "codex_bin": codex_bin,
             "timeout": float(timeout),
             "max_attempts": int(max_attempts),
             "max_context_chars": int(max_context_chars),
             "enabled": bool(enabled),
+            "auto_extract": bool(auto_extract),
+            "daily_call_limit": max(0, int(daily_call_limit)),
         }
         service.store.save_config(config)
         service.store.set_meta("session_id", session_id)
@@ -150,14 +391,15 @@ class AnalysisService:
         coverage["path"] = str(self._transcript_path())
         source_warning = {"code": "partial_tail", "message": "partial_tail"} if coverage.get("truncated") else None
         self.store.set_source_state(coverage, source_warning)
-        candidates = [
-            ("requirement" if message.role == "user" else "summary", message)
-            for message in transcript.messages
-            if message.message_id in boundary["selected"] or message.source_index > boundary["index"]
-        ]
-        for kind, message in candidates:
-            if not self.store.has_job(kind, message.message_id):
-                self._enqueue_message_job(kind, message, transcript)
+        if config.get("auto_extract", True):
+            candidates = [
+                ("requirement" if message.role == "user" else "summary", message)
+                for message in transcript.messages
+                if message.message_id in boundary["selected"] or message.source_index > boundary["index"]
+            ]
+            for kind, message in candidates:
+                if not self.store.has_job(kind, message.message_id):
+                    self._enqueue_message_job(kind, message, transcript)
         return self.store.snapshot()
 
     def _enqueue_message_job(self, kind: str, message: TranscriptMessage, transcript: Transcript) -> Dict[str, Any]:
@@ -390,8 +632,9 @@ class AnalysisService:
     ) -> Dict[str, Any]:
         cycles = 0
         while self.store.is_enabled() and (max_cycles is None or cycles < max_cycles):
-            self.sync()
-            self.work_once()
+            if not self.store.is_paused():
+                self.sync()
+                self.work_once()
             cycles += 1
             if stop_event is not None:
                 if stop_event.wait(poll_seconds):
@@ -399,6 +642,90 @@ class AnalysisService:
             else:
                 time.sleep(poll_seconds)
         return self.store.snapshot()
+
+    def pause(self) -> Dict[str, Any]:
+        self.store.set_paused(True)
+        return self.store.snapshot()
+
+    def resume(self) -> Dict[str, Any]:
+        self.store.set_paused(False)
+        return self.store.snapshot()
+
+    def install_skill(
+        self,
+        turn_id: Optional[str] = None,
+        *,
+        name: Optional[str] = None,
+        description: Optional[str] = None,
+        markdown: Optional[str] = None,
+        codex_home: Optional[Path] = None,
+    ) -> Dict[str, Any]:
+        """Validate, sanitize, and atomically install a drafted skill into `<codex_home>/skills/<slug>/SKILL.md`."""
+        stored: Optional[Dict[str, Any]] = None
+        if turn_id:
+            for job in self.store.jobs_for_turn(turn_id, "skill"):
+                if job.get("status") == "succeeded" and isinstance(job.get("result"), dict):
+                    stored = job["result"]
+
+        raw_markdown = markdown if isinstance(markdown, str) and markdown.strip() else (stored or {}).get("markdown")
+        if not isinstance(raw_markdown, str) or not raw_markdown.strip():
+            raise AnalysisError("skill_not_found" if turn_id and markdown is None else "invalid_skill_markdown")
+
+        frontmatter = _parse_frontmatter(raw_markdown)
+        candidate_name = (name or frontmatter.get("name") or (stored or {}).get("name") or "").strip()
+        candidate_desc = (description or frontmatter.get("description") or (stored or {}).get("description") or "").strip()
+        if not candidate_name:
+            raise AnalysisError("invalid_skill_name")
+        if not candidate_desc:
+            candidate_desc = candidate_name
+
+        normalized = normalize_skill(
+            {"name": candidate_name, "description": candidate_desc, "markdown": raw_markdown}
+        )
+        slug = normalized["name"]
+        if not slug or slug in {".", "..", "flow-pilot"}:
+            raise AnalysisError("protected_skill_name")
+
+        home_raw = _default_codex_home(codex_home)
+        if home_raw.is_symlink():
+            raise AnalysisError("symlink_rejected")
+        skills_root = home_raw / "skills"
+        if skills_root.is_symlink():
+            raise AnalysisError("symlink_rejected")
+        target_dir = skills_root / slug
+        if target_dir.is_symlink():
+            raise AnalysisError("symlink_rejected")
+        target_file = target_dir / "SKILL.md"
+        if target_file.is_symlink():
+            raise AnalysisError("symlink_rejected")
+
+        target_dir.mkdir(parents=True, exist_ok=True)
+        resolved_root = skills_root.resolve()
+        resolved_dir = target_dir.resolve()
+        try:
+            resolved_dir.relative_to(resolved_root)
+        except ValueError:
+            raise AnalysisError("invalid_skill_path") from None
+        if target_dir.is_symlink() or target_file.is_symlink():
+            raise AnalysisError("symlink_rejected")
+
+        content = normalized["markdown"].rstrip("\n") + "\n"
+        fd, tmp_name = tempfile.mkstemp(prefix=".SKILL.md.", dir=str(target_dir))
+        try:
+            with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as handle:
+                handle.write(content)
+                handle.flush()
+                os.fsync(handle.fileno())
+            os.chmod(tmp_name, 0o644)
+            os.replace(tmp_name, target_file)
+        except Exception:
+            try:
+                os.unlink(tmp_name)
+            except OSError:
+                pass
+            raise
+
+        return {"ok": True, "name": slug, "path": str(target_file)}
 
     def disable(self) -> Dict[str, Any]:
         self.store.set_enabled(False)

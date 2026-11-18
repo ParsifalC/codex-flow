@@ -7,8 +7,38 @@ import re
 import shutil
 import signal
 import subprocess
+import sys
 from pathlib import Path
 from typing import Any, Callable, Dict, Optional, Sequence
+
+try:
+    from telemetry_core.app_server import discover_codex_runtime
+except ImportError:  # pragma: no cover
+    _scripts_dir = str(Path(__file__).resolve().parents[1])
+    if _scripts_dir not in sys.path:
+        sys.path.insert(0, _scripts_dir)
+    from telemetry_core.app_server import discover_codex_runtime
+
+
+_PRIVATE_CONFIG_TOML = """web_search = "disabled"
+
+[features]
+hooks = false
+plugins = false
+apps = false
+shell_tool = false
+unified_exec = false
+code_mode_host = false
+multi_agent = false
+multi_agent_v2 = false
+browser_use = false
+computer_use = false
+image_generation = false
+skill_search = false
+workspace_dependencies = false
+sleep_tool = false
+skip_host_skill_discovery = true
+"""
 
 
 OUTPUT_SCHEMAS = {
@@ -126,27 +156,11 @@ class CodexExecRunner:
                 if target_cache.exists():
                     _safe_mode(target_cache, 0o600 if target_cache.is_file() else 0o700)
         config = self.codex_home / "config.toml"
-        if not config.exists():
-            config.write_text(
-                """[features]
-hooks = false
-plugins = false
-apps = false
-shell_tool = false
-unified_exec = false
-code_mode_host = false
-multi_agent = false
-browser_use = false
-computer_use = false
-image_generation = false
-skill_search = false
-workspace_dependencies = false
-sleep_tool = false
-skip_host_skill_discovery = true
-web_search = "disabled"
-""",
-                encoding="utf-8",
-            )
+        if (
+            not config.exists()
+            or config.read_text(encoding="utf-8", errors="replace") != _PRIVATE_CONFIG_TOML
+        ):
+            config.write_text(_PRIVATE_CONFIG_TOML, encoding="utf-8")
             _safe_mode(config, 0o600)
 
     def _schema_path(self, kind: str) -> Path:
@@ -157,9 +171,18 @@ web_search = "disabled"
             _safe_mode(path, 0o600)
         return path
 
+    def _resolved_codex_bin(self) -> str:
+        if self.codex_bin == "codex":
+            explicit = os.environ.get("CODEX_FLOW_CODEX_PATH")
+            if explicit:
+                explicit_path = Path(explicit).expanduser()
+                if explicit_path.is_file() and os.access(explicit_path, os.X_OK):
+                    return str(explicit_path)
+        return self.codex_bin
+
     def _argv(self, kind: str) -> Sequence[str]:
         argv = [
-            self.codex_bin,
+            self._resolved_codex_bin(),
             "exec",
             "--ephemeral",
             "--ignore-user-config",
@@ -184,6 +207,7 @@ web_search = "disabled"
             "features.unified_exec=false",
             "features.code_mode_host=false",
             "features.multi_agent=false",
+            "features.multi_agent_v2=false",
             "features.browser_use=false",
             "features.computer_use=false",
             "features.image_generation=false",
@@ -236,6 +260,14 @@ web_search = "disabled"
         if not isinstance(prompt, str):
             raise ModelError("invalid_prompt")
         env = os.environ.copy()
+        discovered, search_dirs = discover_codex_runtime()
+        if search_dirs:
+            ordered_dirs = (
+                [discovered.parent, *[d for d in search_dirs if d != discovered.parent]]
+                if discovered is not None and self.codex_bin == "codex"
+                else search_dirs
+            )
+            env["PATH"] = os.pathsep.join(str(path) for path in ordered_dirs)
         env["CODEX_HOME"] = str(self.codex_home)
         env["CODEX_FLOW_ANALYSIS"] = "1"
         try:
@@ -303,6 +335,13 @@ web_search = "disabled"
                             direct = nested
                         else:
                             text = item.get("text")
+                            if not isinstance(text, str) and isinstance(item.get("content"), list):
+                                parts = [
+                                    part.get("text")
+                                    for part in item["content"]
+                                    if isinstance(part, dict) and isinstance(part.get("text"), str)
+                                ]
+                                text = "\n".join(parts) if parts else None
                             if isinstance(text, str):
                                 try:
                                     nested = json.loads(text)
@@ -310,6 +349,15 @@ web_search = "disabled"
                                     nested = None
                                 if isinstance(nested, dict):
                                     direct = nested
+                if direct is value and value.get("type") in ("agentMessage", "agent_message"):
+                    text = value.get("text")
+                    if isinstance(text, str):
+                        try:
+                            nested = json.loads(text)
+                        except (ValueError, RecursionError):
+                            nested = None
+                        if isinstance(nested, dict):
+                            direct = nested
             if isinstance(direct, dict) and self._valid_result(direct, kind):
                 return self._clean_result(direct, kind)
         try:

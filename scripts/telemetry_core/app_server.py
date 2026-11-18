@@ -63,22 +63,10 @@ def merge_thread_metadata(*values: Any) -> dict[str, Any] | None:
     return result or None
 
 
-def app_server_command() -> list[str]:
-    override = os.environ.get("CODEX_FLOW_APP_SERVER_COMMAND")
-    if override:
-        return shlex.split(override)
+def discover_codex_runtime() -> tuple[Path | None, list[Path]]:
+    """Locate the preferred Codex CLI executable and build an enriched search PATH."""
     explicit = os.environ.get("CODEX_FLOW_CODEX_PATH")
     explicit_path = Path(explicit).expanduser() if explicit else None
-    if explicit_path and os.access(explicit_path, os.X_OK):
-        explicit_dir = str(explicit_path.parent)
-        current_path = os.environ.get("PATH", "")
-        os.environ["PATH"] = (
-            explicit_dir
-            if not current_path
-            else os.pathsep.join((explicit_dir, current_path))
-        )
-        return [str(explicit_path), "app-server"]
-
     home = Path.home()
     codex_home = Path(os.environ.get("CODEX_HOME", home / ".codex")).expanduser()
     directories: list[Path] = []
@@ -92,11 +80,32 @@ def app_server_command() -> list[str]:
         if path not in candidates:
             candidates.append(path)
 
+    if explicit_path:
+        add_directory(explicit_path.parent)
+        add_candidate(explicit_path)
+
     for raw in os.environ.get("PATH", "").split(os.pathsep):
         if raw:
             directory = Path(raw)
             add_directory(directory)
             add_candidate(directory / "codex")
+
+    pointer_files = (
+        home / "Applications/ChatGPT.app/Contents/Resources/codex-cli/codex-path",
+        Path("/Applications/ChatGPT.app/Contents/Resources/codex-cli/codex-path"),
+        home / "Applications/Codex.app/Contents/Resources/codex-cli/codex-path",
+        Path("/Applications/Codex.app/Contents/Resources/codex-cli/codex-path"),
+    )
+    for pointer in pointer_files:
+        try:
+            lines = pointer.read_text(encoding="utf-8").splitlines()
+        except (OSError, UnicodeError):
+            continue
+        raw_target = next((line.strip() for line in lines if line.strip()), "")
+        if raw_target:
+            target = Path(raw_target).expanduser()
+            add_directory(target.parent)
+            add_candidate(target)
 
     for directory in (
         home / ".local/bin",
@@ -105,6 +114,12 @@ def app_server_command() -> list[str]:
         home / ".volta/bin",
         home / ".bun/bin",
         codex_home / "bin",
+        home / "Applications/ChatGPT.app/Contents/Resources/codex-cli/bin",
+        Path("/Applications/ChatGPT.app/Contents/Resources/codex-cli/bin"),
+        home / "Applications/Codex.app/Contents/Resources/codex-cli/bin",
+        Path("/Applications/Codex.app/Contents/Resources/codex-cli/bin"),
+        home / "Applications/Codex.app/Contents/Resources",
+        Path("/Applications/Codex.app/Contents/Resources"),
         home / "Applications/ChatGPT.app/Contents/Resources",
         Path("/opt/homebrew/bin"),
         Path("/usr/local/bin"),
@@ -147,14 +162,24 @@ def app_server_command() -> list[str]:
 
     for candidate in candidates:
         if candidate.is_file() and os.access(candidate, os.X_OK):
-            if directories:
-                os.environ["PATH"] = os.pathsep.join(str(path) for path in directories)
-            return [str(candidate), "app-server"]
+            return candidate, directories
+    return None, directories
 
-    # Keep an enriched PATH for launchd/Finder launches when no direct path was
-    # found; shell sessions still use the normal codex lookup behavior.
+
+def app_server_command() -> list[str]:
+    override = os.environ.get("CODEX_FLOW_APP_SERVER_COMMAND")
+    if override:
+        return shlex.split(override)
+    candidate, directories = discover_codex_runtime()
     if directories:
-        os.environ["PATH"] = os.pathsep.join(str(path) for path in directories)
+        ordered_dirs = (
+            [candidate.parent, *[d for d in directories if d != candidate.parent]]
+            if candidate is not None
+            else directories
+        )
+        os.environ["PATH"] = os.pathsep.join(str(path) for path in ordered_dirs)
+    if candidate is not None:
+        return [str(candidate), "app-server"]
     return ["codex", "app-server"]
 
 
@@ -320,6 +345,101 @@ class AppServer:
         thread = response.get("thread")
         return thread if isinstance(thread, dict) else None
 
+    def thread_turns(
+        self,
+        thread_id: str | None,
+        *,
+        limit: int = 50,
+        items_view: str = "summary",
+        max_pages: int = 10,
+    ) -> list[dict[str, Any]]:
+        """Read paginated turn summaries via v2 `thread/turns/list`."""
+        if not thread_id:
+            return []
+        turns: list[dict[str, Any]] = []
+        cursor: str | None = None
+        seen_cursors: set[str] = set()
+        for _ in range(max(1, max_pages)):
+            params: dict[str, Any] = {
+                "threadId": thread_id,
+                "limit": limit,
+                "itemsView": items_view,
+                "sortDirection": "desc",
+            }
+            if cursor is not None:
+                params["cursor"] = cursor
+            response = self.request("thread/turns/list", params)
+            if not response:
+                break
+            data = response.get("data")
+            if isinstance(data, list):
+                turns.extend(item for item in data if isinstance(item, dict))
+            next_cursor = text_value(response.get("nextCursor"))
+            if not next_cursor or next_cursor in seen_cursors:
+                break
+            seen_cursors.add(next_cursor)
+            cursor = next_cursor
+        return turns
+
+
+def rate_limits_account_id(snapshot: dict[str, Any] | None) -> str | None:
+    """Extract account identifier from `account/rateLimits/read` responses."""
+    if not isinstance(snapshot, dict):
+        return None
+    return text_value(snapshot.get("accountId") or snapshot.get("account_id"))
+
+
+def paginated_turn_parent_evidence(
+    turns: list[dict[str, Any]] | None,
+    turn_id: str | None,
+) -> dict[str, Any] | None:
+    """Extract parent turn lifecycle evidence and final answer from `thread/turns/list` items."""
+    if not isinstance(turns, list) or not turn_id:
+        return None
+    target_turn = str(turn_id)
+    matched: dict[str, Any] | None = None
+    for turn in turns:
+        if isinstance(turn, dict) and str(turn.get("id") or "") == target_turn:
+            matched = turn
+            break
+    if matched is None:
+        return None
+
+    final_text: str | None = None
+    items = matched.get("items")
+    if isinstance(items, list):
+        candidates: list[tuple[str | None, str]] = []
+        for item in items:
+            if not isinstance(item, dict):
+                continue
+            item_type = item.get("type")
+            if item_type not in {"agentMessage", "agent_message"}:
+                continue
+            raw_text = item.get("text")
+            if isinstance(raw_text, str) and raw_text.strip():
+                candidates.append((text_value(item.get("phase")), raw_text.strip()))
+        for phase, text in reversed(candidates):
+            if phase == "final_answer":
+                final_text = text
+                break
+        if final_text is None and candidates:
+            final_text = candidates[-1][1]
+
+    started_at_ms = _transcript_timestamp_ms(matched.get("startedAt"))
+    completed_at_ms = _transcript_timestamp_ms(matched.get("completedAt"))
+    duration_ms = matched.get("durationMs")
+    return {
+        "turn_id": target_turn,
+        "status": text_value(matched.get("status")),
+        "root_turn_id": text_value(matched.get("rootTurnId")),
+        "started_at_ms": started_at_ms,
+        "completed_at_ms": completed_at_ms,
+        "duration_ms": int(duration_ms)
+        if isinstance(duration_ms, (int, float)) and not isinstance(duration_ms, bool)
+        else None,
+        "final_text": final_text,
+    }
+
 
 def quota_windows(snapshot: dict[str, Any] | None) -> list[dict[str, Any]]:
     """Return deterministic logical windows from current and legacy API views.
@@ -470,6 +590,12 @@ def usage_summary(usage: dict[str, Any] | None) -> dict[str, Any] | None:
             else None
         ),
         "estimated_usd_micros": usage.get("estimatedUsageUsdMicros"),
+        "native_usd_micros": (
+            int(usage["nativeUsageUsdMicros"])
+            if isinstance(usage.get("nativeUsageUsdMicros"), (int, float))
+            and not isinstance(usage.get("nativeUsageUsdMicros"), bool)
+            else None
+        ),
     }
     normalized_groups = []
     mapping = {
@@ -489,6 +615,18 @@ def usage_summary(usage: dict[str, Any] | None) -> dict[str, Any] | None:
             "estimated_credits_micros": (
                 int(group["estimatedUsageCreditsMicros"])
                 if isinstance(group.get("estimatedUsageCreditsMicros"), (int, float))
+                else None
+            ),
+            "estimated_usd_micros": (
+                int(group["estimatedUsageUsdMicros"])
+                if isinstance(group.get("estimatedUsageUsdMicros"), (int, float))
+                and not isinstance(group.get("estimatedUsageUsdMicros"), bool)
+                else None
+            ),
+            "native_usd_micros": (
+                int(group["nativeUsageUsdMicros"])
+                if isinstance(group.get("nativeUsageUsdMicros"), (int, float))
+                and not isinstance(group.get("nativeUsageUsdMicros"), bool)
                 else None
             ),
         }
@@ -527,6 +665,10 @@ def usage_delta(
     usd_before = before.get("estimated_usd_micros")
     if isinstance(usd_after, (int, float)) and isinstance(usd_before, (int, float)):
         result["estimated_usd_micros"] = max(0, int(usd_after - usd_before))
+    native_usd_after = after.get("native_usd_micros")
+    native_usd_before = before.get("native_usd_micros")
+    if isinstance(native_usd_after, (int, float)) and isinstance(native_usd_before, (int, float)):
+        result["native_usd_micros"] = max(0, int(native_usd_after - native_usd_before))
 
     identity_fields = ("model", "reasoning_effort", "speed")
     group_numeric = (
@@ -537,6 +679,7 @@ def usage_delta(
         "total_tokens",
         "estimated_credits_micros",
         "estimated_usd_micros",
+        "native_usd_micros",
     )
 
     def group_identity(group: Any) -> tuple[Any, ...] | None:
@@ -996,7 +1139,7 @@ def merge_usage(
         return service_usage
     result = dict(transcript_usage)
     if service_usage is not None:
-        for key in ("estimated_credits_micros", "estimated_usd_micros"):
+        for key in ("estimated_credits_micros", "estimated_usd_micros", "native_usd_micros"):
             value = service_usage.get(key)
             if isinstance(value, (int, float)) and not isinstance(value, bool):
                 result[key] = int(value)

@@ -60,10 +60,17 @@ public class OverlayState: ObservableObject {
         DispatchQueue.main.asyncAfter(deadline: .now() + 8, execute: dismissal)
     }
     @Published public var isPrivacyMode: Bool = false {
-        didSet { analysisService?.setPrivacyMode(isPrivacyMode) }
+        didSet {
+            analysisService?.setPrivacyMode(isPrivacyMode)
+            liveAnalysisCoordinator?.setPrivacyMode(isPrivacyMode)
+        }
     }
+    public var isStandaloneAnalysisPreview: Bool = false
+    public var isLiveTelemetryCoordinatorAttached: Bool = false
     @Published public private(set) var analysisSnapshot: AnalysisSnapshot?
+    @Published public var analysisGlobalUsage: AnalysisGlobalUsageSummary?
     public private(set) var analysisService: ConversationAnalysisService?
+    public weak var liveAnalysisCoordinator: LiveConversationAnalysisCoordinator?
     private var analysisSubscription: AnyCancellable?
     private var analysisErrorSubscription: AnyCancellable?
     private var telemetryChats: [ChatSession] = []
@@ -75,6 +82,9 @@ public class OverlayState: ObservableObject {
     /// The analyzed conversation owns the task destination; global telemetry
     /// can enrich matching turns but cannot move it to a different conversation.
     public var currentTaskRun: TaskRun? {
+        if isLiveTelemetryCoordinatorAttached {
+            return latestRun ?? analysisSnapshot?.overlayRuns.last
+        }
         guard let latest = analysisSnapshot?.overlayRuns.last else { return latestRun }
         if latestRun?.id == latest.id { return latestRun }
         return telemetryChats.flatMap(\.runs).first(where: { $0.id == latest.id }) ?? latest
@@ -101,10 +111,12 @@ public class OverlayState: ObservableObject {
                 self.selectedTurnIdentity = self.currentTaskRun?.id
                 self.selectedSessionRuns = self.currentTaskRun.map { [$0] } ?? []
             }
-            if followLatest, let current = self.currentTaskRun {
-                self.selectedTurnIdentity = current.id
-                if !self.selectedSessionRuns.contains(where: { $0.id == current.id }) {
-                    self.selectedSessionRuns.append(current)
+            if !self.isLiveTelemetryCoordinatorAttached || self.selectedTurnIdentity == nil {
+                if followLatest, let current = self.currentTaskRun {
+                    self.selectedTurnIdentity = current.id
+                    if !self.selectedSessionRuns.contains(where: { $0.id == current.id }) {
+                        self.selectedSessionRuns.append(current)
+                    }
                 }
             }
             let chats = self.chatsWithAnalysis(self.telemetryChats)
@@ -112,6 +124,16 @@ public class OverlayState: ObservableObject {
             self.refreshSelectedSessionRuns(from: chats)
         }
         service.start()
+    }
+
+    public func detachAnalysis() {
+        analysisSubscription?.cancel()
+        analysisSubscription = nil
+        analysisErrorSubscription?.cancel()
+        analysisErrorSubscription = nil
+        analysisService?.stop()
+        analysisService = nil
+        analysisSnapshot = nil
     }
 
     private func runsWithAnalysis(_ runs: [TaskRun]) -> [TaskRun] {
@@ -629,7 +651,7 @@ public class OverlayState: ObservableObject {
             } else if decision.notify && !self.viewedTurnIds.contains(run.id) {
                 self.unreadNotificationRuns[run.id] = run
             }
-            if decision.notify && self.analysisSnapshot?.overlayRuns.isEmpty != false && !(self.isExpanded && self.inspectedRun != nil) {
+            if decision.notify && (!self.isStandaloneAnalysisPreview || self.analysisSnapshot?.overlayRuns.isEmpty != false) && !(self.isExpanded && self.inspectedRun != nil) {
                 self.notificationRun = run
                 self.selectedTurnIdentity = run.id
                 self.selectedSessionRuns = [run]

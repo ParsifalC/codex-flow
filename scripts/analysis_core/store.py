@@ -6,6 +6,7 @@ import os
 import sqlite3
 import tempfile
 import time
+from datetime import datetime, timezone
 
 from .model import normalize_skill
 from pathlib import Path
@@ -13,6 +14,10 @@ from typing import Any, Dict, Iterable, List, Optional, Sequence, Tuple
 
 
 ANALYZER_VERSION = "analysis-v1"
+
+
+def _utc_today() -> str:
+    return datetime.now(timezone.utc).strftime("%Y-%m-%d")
 
 
 def now_ms() -> int:
@@ -129,10 +134,14 @@ class AnalysisStore:
     def _ensure_defaults(self) -> None:
         if self.get_meta("enabled") is None:
             self.set_meta("enabled", True)
+        if self.get_meta("paused") is None:
+            self.set_meta("paused", False)
         if self.get_meta("source") is None:
             self.set_meta("source", {"status": "unknown", "truncated": False})
         if self.get_meta("source_error") is None:
             self.set_meta("source_error", None)
+        if self.get_meta("daily_usage") is None:
+            self.set_meta("daily_usage", {"date": _utc_today(), "calls": 0})
         if self.get_meta("usage") is None:
             self.set_meta(
                 "usage",
@@ -175,6 +184,29 @@ class AnalysisStore:
 
     def is_enabled(self) -> bool:
         return bool(self.get_meta("enabled", True))
+
+    def set_paused(self, paused: bool) -> None:
+        self.set_meta("paused", bool(paused))
+        self._write_snapshot()
+
+    def is_paused(self) -> bool:
+        return bool(self.get_meta("paused", False))
+
+    def daily_call_limit(self) -> int:
+        try:
+            limit = int(self.get_config().get("daily_call_limit", 0) or 0)
+        except (TypeError, ValueError):
+            limit = 0
+        return max(0, limit)
+
+    def today_calls(self) -> int:
+        daily = self.get_meta("daily_usage", {})
+        if not isinstance(daily, dict) or daily.get("date") != _utc_today():
+            return 0
+        try:
+            return max(0, int(daily.get("calls", 0) or 0))
+        except (TypeError, ValueError):
+            return 0
 
     def set_source_state(self, state: Dict[str, Any], error: Optional[Dict[str, Any]] = None) -> None:
         self.set_meta("source", dict(state))
@@ -444,12 +476,34 @@ class AnalysisStore:
             "SELECT COUNT(*) AS count FROM jobs WHERE status IN ('pending', 'running')"
         ).fetchone()["count"]
 
+    def _mark_daily_limit_exceeded(self, row: sqlite3.Row, timestamp: int) -> None:
+        self._conn.execute(
+            "UPDATE jobs SET status='failed', error='daily_limit_exceeded', lease_until=NULL, updated_at=? WHERE job_id=?",
+            (timestamp, row["job_id"]),
+        )
+        if row["kind"] in ("requirement", "summary"):
+            turn_row = self._conn.execute("SELECT * FROM turns WHERE turn_id = ?", (row["turn_id"],)).fetchone()
+            if turn_row is not None:
+                current_index = turn_row["user_source_index"] if row["kind"] == "requirement" else turn_row["final_source_index"]
+                if (
+                    turn_row[row["kind"] + "_job_id"] == row["job_id"]
+                    and (current_index is None or row["source_index"] >= current_index)
+                ):
+                    prefix = "requirement" if row["kind"] == "requirement" else "summary"
+                    self._conn.execute(
+                        "UPDATE turns SET %s_status='failed', %s_job_id=?, %s_error='daily_limit_exceeded' WHERE turn_id=?"
+                        % (prefix, prefix, prefix),
+                        (row["job_id"], row["turn_id"]),
+                    )
+
     def claim_job(self, lease_ms: int = 120000) -> Optional[Dict[str, Any]]:
-        if not self.is_enabled():
+        if not self.is_enabled() or self.is_paused():
             return None
         timestamp = now_ms()
         self._conn.execute("UPDATE jobs SET status='failed', error='interrupted', lease_until=NULL, updated_at=? WHERE status='running' AND lease_until < ? AND attempts >= max_attempts", (timestamp, timestamp))
         self._conn.commit()
+        limit = self.daily_call_limit()
+        limit_reached = limit > 0 and self.today_calls() >= limit
         self._conn.execute("BEGIN IMMEDIATE")
         try:
             row = self._conn.execute(
@@ -461,6 +515,11 @@ class AnalysisStore:
             ).fetchone()
             if row is None:
                 self._conn.commit()
+                return None
+            if limit_reached:
+                self._mark_daily_limit_exceeded(row, timestamp)
+                self._conn.commit()
+                self._write_snapshot()
                 return None
             attempts = row["attempts"] + 1
             self._conn.execute(
@@ -494,6 +553,10 @@ class AnalysisStore:
         if success is None:
             usage["%s_calls" % kind] = int(usage.get("%s_calls" % kind, 0)) + 1
             usage["total_calls"] = int(usage.get("total_calls", 0)) + 1
+            today = _utc_today()
+            next_calls = self.today_calls() + 1
+            self.set_meta("daily_usage", {"date": today, "calls": next_calls})
+            usage["today_calls"] = next_calls
         if success is not None:
             key = "successful_calls" if success else "failed_calls"
             usage[key] = int(usage.get(key, 0)) + 1
@@ -652,14 +715,18 @@ class AnalysisStore:
                     "skills": skills,
                 }
             )
+        usage_payload = dict(usage) if isinstance(usage, dict) else {}
+        usage_payload["today_calls"] = self.today_calls()
+        usage_payload["daily_call_limit"] = self.daily_call_limit()
         return {
             "schema_version": 1,
             "session_id": self.get_meta("session_id"),
             "enabled": self.is_enabled(),
+            "paused": self.is_paused(),
             "source_error": source_error,
             "updated_at_ms": now_ms(),
             "source": source if isinstance(source, dict) else {},
-            "usage": usage if isinstance(usage, dict) else {},
+            "usage": usage_payload,
             "turns": turns,
         }
 
