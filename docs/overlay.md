@@ -27,7 +27,7 @@
 任务、历史、统计、账户四个 tab 和更多、置顶、收起、切换、复制操作保留。
 任务、历史及账户不显示 300 分钟（五小时）额度窗口；底层采集及其他周期保留。
 右上角“更多 → 语言”可选择跟随系统、中文或 English，设置会保存并立即生效。
-本轮目标完整显示，不提供展开按钮；执行详情默认展开，完整计划 JSON 仍可按需展开。
+本轮目标完整显示，不提供展开按钮；执行详情默认折叠，完整计划 JSON 仍可按需展开。
 计划显示任务各阶段的人员配置，参与人数显示本轮已记录的 Agent；沿用计划不代表重跑全部阶段。
 统计页汇总所选时间内本机 FlowPilot 已记录的已完成轮次，不是账户跨设备总用量。
 原生玻璃使用 `NSVisualEffectView`；减少透明度时使用不透明底色。
@@ -90,12 +90,12 @@ FlowPilot 内置了系统级隐私保护模式（`isPrivacyMode`），专为公�
 
 ## 🛠️ 超高精无截断截图与宣传图渲染管线
 
-FlowPilot 提供了基于 SwiftUI `ImageRenderer` 的全景无截断渲染脚本 ([scripts/generate_showcase.swift](file:///Users/parsifal/Repo/SkillHub/codex-flow/scripts/generate_showcase.swift))，可一键输出 2x / 3x Retina 高清资产：
+FlowPilot 提供了基于 SwiftUI `ImageRenderer` 的全景无截断渲染脚本 ([scripts/generate_showcase.swift](../scripts/generate_showcase.swift))，可一键输出 2x / 3x Retina 高清资产：
 
 ```bash
 # 编译并生成全套高精截图与宣传物料
 SWIFT_FILES=($(find apps/macos-overlay/Sources -name "*.swift" ! -name "main.swift"))
-swiftc -framework Cocoa -framework SwiftUI -framework Combine "${SWIFT_FILES[@]}" scripts/generate_showcase.swift -o bin/generate_showcase
+./apps/macos-overlay/swiftc.sh -framework Cocoa -framework SwiftUI -framework Combine "${SWIFT_FILES[@]}" scripts/generate_showcase.swift -o bin/generate_showcase
 bin/generate_showcase
 ```
 

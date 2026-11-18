@@ -8,15 +8,24 @@ include install-release.sh
 include install-release.ps1
 include smithery.yaml
 include glama.json
+recursive-include bin *
+include scripts/doctor
+include scripts/uninstall
+include scripts/*.ps1
 recursive-include scripts *.py *.sh
 recursive-include scripts/pet_presets *
 recursive-include policy *.toml
 recursive-include templates *
 recursive-include completions *
 recursive-include benchmark *.json
+include benchmark/results/.gitkeep
 recursive-include apps/chatgpt-mcp *
 recursive-include apps/macos-overlay *
 recursive-include packaging/pypi *.py
+exclude bin/generate_showcase
+prune apps/macos-overlay/bin
+prune apps/macos-overlay/.build
+recursive-exclude benchmark/results *.jsonl *.json *.md
 recursive-exclude * __pycache__
 recursive-exclude * *.py[cod]
 recursive-exclude * .DS_Store

@@ -8,7 +8,7 @@
 
 **Intelligent, Efficient, Adaptive Multi-Agent Strategy Orchestration for Codex**
 
-[![Version](https://img.shields.io/badge/version-2.1.14-blue.svg?style=flat-square)](VERSION)
+[![Version](https://img.shields.io/badge/version-2.1.15-blue.svg?style=flat-square)](VERSION)
 [![Homebrew](https://img.shields.io/badge/Homebrew-ParsifalC%2Ftap-orange.svg?style=flat-square&logo=homebrew)](https://github.com/ParsifalC/homebrew-tap)
 [![PyPI](https://img.shields.io/pypi/v/codex-flow.svg?style=flat-square&logo=pypi)](https://pypi.org/project/codex-flow/)
 [![Platform](https://img.shields.io/badge/platform-macOS%20%7C%20Linux%20%7C%20Windows-brightgreen.svg?style=flat-square)](#-quick-start)
@@ -45,7 +45,7 @@
   <tr>
     <td width="50%" valign="top">
       <h3>🧠 Multi-Strategy Runtime</h3>
-      <p>Built-in <code>efficient</code>, <code>balanced</code>, <code>quality</code>, and <code>speed</code> strategies compile TaskProfile → WorkerBudget → ExecutionPlan v7 through one deterministic runtime.</p>
+      <p>Built-in <code>efficient</code>, <code>balanced</code>, <code>quality</code>, and <code>speed</code> strategies compile TaskProfile → WorkerBudget → ExecutionPlan v11 through one deterministic runtime.</p>
     </td>
     <td width="50%" valign="top">
       <h3>⚙️ Dynamic Worker Budgeting</h3>
@@ -217,7 +217,7 @@ The latest console also integrates Overlay build/start management, effective pol
 
 ```text
 ╭────────────────────────────────────────────────────────────────────╮
-│                  🚀 codex-flow Console (v2.1.14)                   │
+│                  🚀 codex-flow Console (v2.1.15)                   │
 │   FlowPilot orchestration · deterministic telemetry · validation   │
 ╰────────────────────────────────────────────────────────────────────╯
   [1] 🪟 macOS native floating widget (overlay widget)
@@ -288,10 +288,12 @@ codex-flow overlay toggle
 
 | Module | Document | Description |
 | :--- | :--- | :--- |
-| **🧠 Strategy Runtime** | [docs/strategy-runtime.md](docs/strategy-runtime.md) | TaskProfile, Quality Intent, WorkerBudget, Strategy Registry, ExecutionPlan v7, role-scoped resources |
+| **🧠 Strategy Runtime** | [docs/strategy-runtime.md](docs/strategy-runtime.md) | TaskProfile, Quality Intent, WorkerBudget, Strategy Registry, ExecutionPlan v11, role-scoped resources |
 | **⚙️ Configuration** | [docs/configuration.en.md](docs/configuration.en.md) | Policy schema v4, Worker-first reasoning, routing, runtime ceilings |
 | **📈 Telemetry & Quota** | [docs/telemetry.en.md](docs/telemetry.en.md) | Hook lifecycle, token attribution, quota sampling |
 | **🪟 Native Overlay** | [docs/overlay.en.md](docs/overlay.en.md) | Gestures, IPC, SwiftUI architecture |
+| **🐾 Desktop Pets** | [docs/pets.md](docs/pets.md) | Bundled presets, Petdex install, custom sprite packs |
+| **🔄 OTA Self-Update** | [docs/ota-update-system.md](docs/ota-update-system.md) | Release manifest, transactional install, rollback, restart detection |
 | **🧪 Local Benchmarks** | [docs/benchmark.en.md](docs/benchmark.en.md) | Keyless validation and multi-strategy comparisons |
 | **☁️ Actions CI** | [docs/benchmark-actions.en.md](docs/benchmark-actions.en.md) | GitHub Actions benchmark workflow |
 | **🌐 Localization** | [docs/localization.en.md](docs/localization.en.md) | English / Chinese localization coverage |

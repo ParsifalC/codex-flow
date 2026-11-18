@@ -12,8 +12,11 @@ jobs:
       - name: Syntax
         run: |
           bash -n install.sh
+          bash -n install-release.sh
           bash -n bin/codex-flow
           bash -n bin/codex-flow-mcp
+          bash -n apps/macos-overlay/build.sh
+          bash -n apps/macos-overlay/swiftc.sh
           bash -n completions/codex-flow.bash
           bash -n scripts/doctor
           bash -n scripts/uninstall
@@ -30,6 +33,7 @@ jobs:
           bash -n tests/runner.sh
           bash -n tests/corpus.sh
           bash -n tests/report.sh
+          bash -n tests/overlay-analysis.sh
           python3 -m py_compile scripts/strategy_runtime.py
           python3 -m py_compile scripts/strategies/lifecycle_runtime.py
           python3 -m py_compile scripts/strategies/task_budget_runtime.py
@@ -41,19 +45,37 @@ jobs:
           python3 -m py_compile scripts/manage-hooks.py
           python3 -m py_compile scripts/telemetry.py
           python3 -m py_compile scripts/menu.py
+          python3 -m py_compile scripts/pets.py
+          python3 -m py_compile scripts/doctor.py
+          python3 -m py_compile scripts/ui.py
+          python3 -m py_compile scripts/localization.py
+          python3 -m py_compile scripts/analysis.py
+          python3 -m py_compile scripts/preview-analysis.py
           python3 -m py_compile scripts/telemetry_core/__init__.py
+          python3 -m py_compile scripts/telemetry_core/activity.py
           python3 -m py_compile scripts/telemetry_core/app_server.py
           python3 -m py_compile scripts/telemetry_core/collector.py
           python3 -m py_compile scripts/telemetry_core/common.py
           python3 -m py_compile scripts/telemetry_core/query.py
+          python3 -m py_compile scripts/telemetry_core/quota_ledger.py
           python3 -m py_compile scripts/telemetry_core/render.py
+          python3 -m py_compile scripts/telemetry_core/repair.py
           python3 -m py_compile scripts/telemetry_core/latency.py
           python3 -m py_compile scripts/telemetry_core/turn_context.py
           python3 -m py_compile scripts/telemetry_core/turn_result.py
           python3 -m py_compile scripts/telemetry_core/publication.py
+          python3 -m py_compile scripts/analysis_core/__init__.py
+          python3 -m py_compile scripts/analysis_core/model.py
+          python3 -m py_compile scripts/analysis_core/service.py
+          python3 -m py_compile scripts/analysis_core/source.py
+          python3 -m py_compile scripts/analysis_core/store.py
           python3 -m py_compile apps/chatgpt-mcp/__init__.py
           python3 -m py_compile apps/chatgpt-mcp/adapter.py
           python3 -m py_compile apps/chatgpt-mcp/server.py
+          python3 -m py_compile packaging/pypi/__init__.py
+          python3 -m py_compile packaging/pypi/__main__.py
+          python3 -m py_compile packaging/pypi/cli.py
+          python3 -m py_compile packaging/pypi/mcp.py
           python3 -m py_compile scripts/render-benchmark-report.py
           python3 -m py_compile scripts/benchmark-local.py
           ruby -e 'require "yaml"; Dir[".github/workflows/*.{yml,yaml}"].each { |f| YAML.parse_file(f) }'
@@ -83,6 +105,14 @@ jobs:
         run: bash tests/report.sh
       - name: FlowPilot telemetry test
         run: bash tests/telemetry.sh
+      - name: Install pytest for unit suites
+        run: python3 -m pip install pytest
+      - name: Activity, Petdex, and Quota Ledger pytest suites
+        run: python3 -m pytest tests/test_activity.py tests/test_pets.py tests/test_quota_ledger.py -q
+      - name: Conversation analysis backend tests
+        run: PYTHONPATH=scripts:tests python3 -m unittest discover -s tests -p 'test_analysis_*.py'
+      - name: Instruction & worker correlation unit tests
+        run: python3 -m unittest tests.test_instructions tests.test_telemetry_worker_correlation
       - name: ChatGPT MCP test
         run: bash tests/chatgpt-mcp.sh
       - name: Installer and CLI smoke test
@@ -103,7 +133,7 @@ jobs:
       - uses: actions/checkout@v4
       - name: Parse PowerShell entrypoints
         run: |
-          $files = @('install.ps1','bin/codex-flow.ps1','scripts/doctor.ps1','scripts/uninstall.ps1','tests/turn-context-install.ps1')
+          $files = @('install.ps1','install-release.ps1','bin/codex-flow.ps1','bin/codex-flow-mcp.ps1','scripts/doctor.ps1','scripts/uninstall.ps1','tests/turn-context-install.ps1')
           foreach ($file in $files) {
             $errors = $null
             [System.Management.Automation.Language.Parser]::ParseFile((Resolve-Path $file), [ref]$null, [ref]$errors) | Out-Null
@@ -237,6 +267,8 @@ jobs:
           Remove-Item Env:CODEX_FLOW_UPDATE_RELEASES_API -ErrorAction SilentlyContinue
           if (-not (Test-Path (Join-Path $tmp 'bin-installed/codex-flow.cmd'))) { throw 'custom bin directory was not reused by update' }
           if (-not (Test-Path (Join-Path $tmp 'bin-installed/codex-flow.ps1'))) { throw 'PowerShell wrapper was not refreshed in custom bin directory' }
+          if (-not (Test-Path (Join-Path $tmp 'bin-installed/codex-flow-mcp.cmd'))) { throw 'MCP cmd wrapper was not refreshed in custom bin directory' }
+          if (-not (Test-Path (Join-Path $tmp 'bin-installed/codex-flow-mcp.ps1'))) { throw 'MCP PowerShell wrapper was not refreshed in custom bin directory' }
           $policy = [System.IO.File]::ReadAllText($policyPath, $utf8NoBom)
           if ($policy -notmatch 'profile\s*=\s*"quality"') { throw 'strategy profile was not preserved by update' }
           if ($policy -notmatch 'mode\s*=\s*"direct"') { throw 'routing mode was not preserved by update' }
@@ -260,6 +292,8 @@ jobs:
           if ($remainingState.Count -ne 0) { throw 'unrelated state survived uninstall' }
           if (Test-Path (Join-Path $tmp 'bin-installed/codex-flow.cmd')) { throw 'custom cmd wrapper survived uninstall' }
           if (Test-Path (Join-Path $tmp 'bin-installed/codex-flow.ps1')) { throw 'custom PowerShell wrapper survived uninstall' }
+          if (Test-Path (Join-Path $tmp 'bin-installed/codex-flow-mcp.cmd')) { throw 'MCP cmd wrapper survived uninstall' }
+          if (Test-Path (Join-Path $tmp 'bin-installed/codex-flow-mcp.ps1')) { throw 'MCP PowerShell wrapper survived uninstall' }
           $config = [System.IO.File]::ReadAllText((Join-Path $env:CODEX_HOME 'config.toml'), $utf8NoBom)
           if (-not $config.Contains('# non-ASCII sentinel: ' + $sentinel)) { throw 'non-ASCII config sentinel was not preserved after uninstall' }
       - name: Native Windows telemetry locks and publication

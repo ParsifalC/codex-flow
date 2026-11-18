@@ -82,6 +82,10 @@ python3 -m py_compile \
 [[ -f "$CODEX_HOME/codex-flow/manage-hooks.py" ]]
 [[ -f "$CODEX_HOME/hooks.json" ]]
 [[ -x "$CODEX_FLOW_BIN_DIR/codex-flow" ]]
+[[ -x "$CODEX_FLOW_BIN_DIR/codex-flow-mcp" ]]
+MCP_INIT_OUT="$(printf '%s\n' '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}' | "$CODEX_FLOW_BIN_DIR/codex-flow-mcp" --stdio)"
+printf '%s\n' "$MCP_INIT_OUT" | grep -Fq '"serverInfo"'
+printf '%s\n' "$MCP_INIT_OUT" | grep -Fq "$(cat "$ROOT_DIR/VERSION")"
 [[ -f "$CODEX_FLOW_SHELL_CONFIG_DIR/.bashrc" ]]
 [[ -f "$CODEX_FLOW_SHELL_CONFIG_DIR/.profile" ]]
 [[ ! -e "$CODEX_FLOW_SHELL_CONFIG_DIR/.bash_profile" ]]
@@ -350,6 +354,7 @@ PATH="$TMP/no-launchagents:$PATH" env -u CODEX_FLOW_BIN_DIR codex-flow uninstall
 [[ -f "$CODEX_HOME/codex-flow/pets/installed/local-smoke/spritesheet.png" ]]
 [[ "$(cat "$CODEX_HOME/codex-flow/pets/current")" == 'default' ]]
 [[ ! -e "$CODEX_FLOW_BIN_DIR/codex-flow" ]]
+[[ ! -e "$CODEX_FLOW_BIN_DIR/codex-flow-mcp" ]]
 [[ ! -e "$CODEX_HOME/agents/worker-explorer.toml" ]]
 [[ ! -e "$CODEX_HOME/agents/worker-implementer.toml" ]]
 [[ ! -e "$CODEX_HOME/agents/worker-reviewer.toml" ]]
@@ -378,5 +383,11 @@ EMPTY_HOME="$TMP/empty-no-pets/.codex"
 mkdir -p "$EMPTY_HOME/codex-flow/pets/installed"
 CODEX_HOME="$EMPTY_HOME" CODEX_FLOW_BIN_DIR="$TMP/empty-bin" bash "$ROOT_DIR/scripts/uninstall" >/dev/null
 [[ ! -e "$EMPTY_HOME/codex-flow" ]]
+
+[[ -x "$TMP/bin-disabled/codex-flow" ]]
+[[ -x "$TMP/bin-disabled/codex-flow-mcp" ]]
+PATH="$TMP/no-launchagents:$PATH" env -u CODEX_FLOW_BIN_DIR CODEX_HOME="$TMP/.codex-disabled" bash "$ROOT_DIR/scripts/uninstall" >/dev/null
+[[ ! -e "$TMP/bin-disabled/codex-flow" ]]
+[[ ! -e "$TMP/bin-disabled/codex-flow-mcp" ]]
 
 printf 'smoke test passed\n'

@@ -8,7 +8,7 @@
 
 **智能、高效、自适应的 Codex 多 Agent 策略编排引擎**
 
-[![Version](https://img.shields.io/badge/version-2.1.14-blue.svg?style=flat-square)](VERSION)
+[![Version](https://img.shields.io/badge/version-2.1.15-blue.svg?style=flat-square)](VERSION)
 [![Homebrew](https://img.shields.io/badge/Homebrew-ParsifalC%2Ftap-orange.svg?style=flat-square&logo=homebrew)](https://github.com/ParsifalC/homebrew-tap)
 [![PyPI](https://img.shields.io/pypi/v/codex-flow.svg?style=flat-square&logo=pypi)](https://pypi.org/project/codex-flow/)
 [![Platform](https://img.shields.io/badge/platform-macOS%20%7C%20Linux%20%7C%20Windows-brightgreen.svg?style=flat-square)](#-快速安装)
@@ -45,7 +45,7 @@
   <tr>
     <td width="50%" valign="top">
       <h3>🧠 多策略运行时 (FlowPilot)</h3>
-      <p>FlowPilot 从单一分发策略升级为统一 Strategy Runtime。内置 <code>efficient</code> / <code>balanced</code> / <code>quality</code> / <code>speed</code>，统一通过 TaskProfile → WorkerBudget → ExecutionPlan v7 驱动执行。</p>
+      <p>FlowPilot 从单一分发策略升级为统一 Strategy Runtime。内置 <code>efficient</code> / <code>balanced</code> / <code>quality</code> / <code>speed</code>，统一通过 TaskProfile → WorkerBudget → ExecutionPlan v11 驱动执行。</p>
     </td>
     <td width="50%" valign="top">
       <h3>⚙️ 动态 Worker Budget</h3>
@@ -219,7 +219,7 @@ codex-flow
 
 ```text
 ╭────────────────────────────────────────────────────────────────────╮
-│                  🚀 codex-flow 控制台 (v2.1.14)                  │
+│                  🚀 codex-flow 控制台 (v2.1.15)                  │
 │    FlowPilot 智能编排 · 确定性任务遥测 · 本地 Benchmark 验证     │
 ╰────────────────────────────────────────────────────────────────────╯
   [1] 🪟 macOS 原生悬浮窗 (overlay widget)
@@ -291,10 +291,12 @@ codex-flow overlay toggle
 | 模块 | 文档入口 | 核心内容 |
 | :--- | :--- | :--- |
 | **🛠️ 开发上手** | [docs/development-guide.md](docs/development-guide.md) | 项目结构、源码运行、阅读顺序、改动与测试对照 |
-| **🧠 多策略运行时** | [docs/strategy-runtime.md](docs/strategy-runtime.md) | TaskProfile、Quality Intent、WorkerBudget、Strategy Registry、ExecutionPlan v7、role-scoped resources |
+| **🧠 多策略运行时** | [docs/strategy-runtime.md](docs/strategy-runtime.md) | TaskProfile、Quality Intent、WorkerBudget、Strategy Registry、ExecutionPlan v11、role-scoped resources |
 | **⚙️ 策略与配置** | [docs/configuration.md](docs/configuration.md) | policy schema v4、Worker-first reasoning、路由、Runtime ceiling |
 | **📈 确定性遥测** | [docs/telemetry.md](docs/telemetry.md) | Hook 生命周期、Token 差值归因、账户 Quota |
 | **🪟 原生悬浮窗** | [docs/overlay.md](docs/overlay.md) | 交互、IPC 与 SwiftUI 架构 |
+| **🐾 桌面宠物** | [docs/pets.md](docs/pets.md) | 预设宠物、Petdex 安装与自定义精灵图包 |
+| **🔄 OTA 自更新** | [docs/ota-update-system.md](docs/ota-update-system.md) | Release manifest、事务安装、回滚与重启感知 |
 | **🧪 本地基准测试** | [docs/benchmark.md](docs/benchmark.md) | 本地无 Key 评测与多策略对比 |
 | **☁️ Actions 评测** | [docs/benchmark-actions.md](docs/benchmark-actions.md) | GitHub Actions Benchmark |
 | **🌐 多语言支持** | [docs/localization.md](docs/localization.md) | 中英双语与本地化范围 |

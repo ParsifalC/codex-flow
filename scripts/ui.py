@@ -183,7 +183,8 @@ def help_text(lang: str) -> int:
     pets install <来源>         安装 Petdex 或本地目录/ZIP 宠物
     pets list                   查看已安装宠物
     pets use <id|default>       切换宠物或恢复默认形象
-    update                      拉取源码、保留策略并刷新安装
+    update                      检查并安装 codex-flow 更新
+    rollback                    回滚到上一个已安装的 codex-flow 版本
     doctor                      检查安装、策略运行时和遥测链路
     overlay [start|stop|toggle] macOS 原生悬浮窗
     usage last [--json]         查看最近一次任务遥测摘要
@@ -228,7 +229,8 @@ Usage: codex-flow <command> [options]
     pets install <source>       Install a Petdex pet or local directory/ZIP
     pets list                   List installed pets
     pets use <id|default>       Select a pet or restore the default appearance
-    update                      Pull checkout, preserve policy, refresh installation
+    update                      Check and install codex-flow updates
+    rollback                    Roll back to the previous codex-flow version
     doctor                      Verify installation, strategy runtime, and telemetry wiring
     overlay [start|stop|toggle] Native macOS floating widget
     usage last [--json]         Show the last task telemetry summary

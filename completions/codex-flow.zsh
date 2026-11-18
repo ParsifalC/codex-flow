@@ -7,7 +7,8 @@ _codex_flow() {
         'strategy:Inspect or configure the multi-strategy runtime'
         'language:Show or set UI language (auto/zh/en)'
         'pets:Install and select Petdex-compatible pets'
-        'update:Pull the checkout and refresh recommendations'
+        'update:Check and install codex-flow updates'
+        'rollback:Roll back to the previous codex-flow version'
         'doctor:Verify installation, strategy runtime, and telemetry'
         'overlay:Manage the native macOS floating widget'
         'usage:Show deterministic FlowPilot usage summaries and history'
@@ -38,7 +39,7 @@ _codex_flow() {
     elif (( CURRENT == 3 )) && [[ "${words[2]}" == benchmark-local || "${words[2]}" == benchmark-corpus ]]; then
         _describe 'profile' '(quick full)'
     elif (( CURRENT == 3 )) && [[ "${words[2]}" == usage || "${words[2]}" == telemetry ]]; then
-        _describe 'usage command' '(last list show stats summary repair)'
+        _describe 'usage command' '(last list show stats summary repair latency context activity)'
     elif (( CURRENT >= 4 )) && [[ "${words[2]}" == usage || "${words[2]}" == telemetry ]]; then
         case "${words[3]}" in
             last|show) _describe 'usage option' '(--json)' ;;

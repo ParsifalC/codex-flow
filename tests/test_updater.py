@@ -521,7 +521,10 @@ class UpdaterTest(unittest.TestCase):
         for identifier in ("dasheng", "deepseek", "doraemon", "lulu-capybara-2", "noir-webling"):
             self.assertIn(f"scripts/pet_presets/{identifier}/pet.json", linux)
             self.assertIn(f"scripts/pet_presets/{identifier}/spritesheet.webp", linux)
+        self.assertIn("bin/codex-flow", linux)
+        self.assertIn("bin/codex-flow-mcp", linux)
         self.assertIn("benchmark/corpus.json", linux)
+        self.assertIn("benchmark/results/.gitkeep", linux)
         self.assertIn("apps/chatgpt-mcp/server.py", linux)
         self.assertNotIn("apps/macos-overlay/build.sh", linux)
         mac = {path.relative_to(ROOT).as_posix() for path in packager.iter_files("darwin-arm64")}
@@ -529,6 +532,12 @@ class UpdaterTest(unittest.TestCase):
         self.assertIn("apps/macos-overlay/Sources/main.swift", mac)
         if (ROOT / "apps" / "macos-overlay" / "bin" / "FlowPilot").exists():
             self.assertIn("apps/macos-overlay/bin/FlowPilot", mac)
+        combined = linux | mac
+        self.assertNotIn("bin/generate_showcase", combined)
+        self.assertFalse(any("/.build/" in rel or rel.startswith(".build/") for rel in combined))
+        self.assertFalse(
+            any(rel.startswith("benchmark/results/") and rel != "benchmark/results/.gitkeep" for rel in combined)
+        )
 
     def test_auto_install_cli_enable_disable_status(self) -> None:
         self.assertEqual(updater.main(["auto-install", "enable", "--quiet"]), 0)

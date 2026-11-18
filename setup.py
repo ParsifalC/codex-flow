@@ -25,6 +25,7 @@ DATA_FILES = [
 ]
 
 DATA_DIRS = [
+    "bin",
     "scripts",
     "policy",
     "templates",
@@ -43,9 +44,19 @@ def get_version() -> str:
 
 
 def _copy_clean_tree(src: Path, dst: Path) -> None:
-    """Recursively copy directory excluding pycache and temp files."""
+    """Recursively copy directory excluding pycache, build artifacts, and temp files."""
     dst.mkdir(parents=True, exist_ok=True)
     for root, dirs, files in os.walk(src):
+        kept_dirs = []
+        for d in dirs:
+            if d in {"__pycache__", ".build"}:
+                continue
+            dir_rel = (Path(root) / d).relative_to(ROOT).as_posix()
+            if dir_rel == "apps/macos-overlay/bin":
+                continue
+            kept_dirs.append(d)
+        dirs[:] = kept_dirs
+
         rel = Path(root).relative_to(src)
         target_dir = dst / rel
         target_dir.mkdir(parents=True, exist_ok=True)
@@ -53,6 +64,13 @@ def _copy_clean_tree(src: Path, dst: Path) -> None:
             if f.endswith((".pyc", ".pyo")) or f in {".DS_Store"}:
                 continue
             src_file = Path(root) / f
+            if src_file.is_symlink():
+                continue
+            rel_posix = src_file.relative_to(ROOT).as_posix()
+            if rel_posix == "bin/generate_showcase":
+                continue
+            if rel_posix.startswith("benchmark/results/") and f != ".gitkeep":
+                continue
             dst_file = target_dir / f
             shutil.copy2(src_file, dst_file)
 

@@ -1,4 +1,4 @@
-$ErrorActionPreference = 'Stop'
+﻿$ErrorActionPreference = 'Stop'
 
 function New-Utf8NoBomEncoding { return New-Object -TypeName System.Text.UTF8Encoding -ArgumentList $false }
 function Read-Utf8NoBom([string]$Path) { return [System.IO.File]::ReadAllText($Path, (New-Utf8NoBomEncoding)) }
@@ -10,10 +10,14 @@ $Policy = Join-Path $CodexHome 'codex-flow.toml'
 $RepoRoot = Split-Path -Parent (Split-Path -Parent $MyInvocation.MyCommand.Path)
 
 function Get-SourceDir {
-    if (-not (Test-Path $SourceFile)) { throw 'missing source metadata; reinstall codex-flow' }
-    $dir = (Read-Utf8NoBom $SourceFile).Trim()
-    if (-not (Test-Path $dir)) { throw "source checkout no longer exists: $dir" }
-    return $dir
+    if (Test-Path $SourceFile) {
+        $dir = (Read-Utf8NoBom $SourceFile).Trim()
+        if ($dir -and (Test-Path $dir)) { return $dir }
+    }
+    if ((Test-Path (Join-Path $RepoRoot 'VERSION')) -and (Test-Path (Join-Path $RepoRoot 'scripts'))) {
+        return $RepoRoot
+    }
+    throw 'missing source metadata; reinstall codex-flow'
 }
 function Get-ScriptPath([string]$Name) {
     $state = Join-Path $StateDir $Name
@@ -53,6 +57,14 @@ $cmd = if ($args.Count -gt 0) { [string]$args[0] } else { 'help' }
 [string[]]$rest = if ($args.Count -gt 1) { $args[1..($args.Count - 1)] } else { @() }
 
 switch ($cmd) {
+    'install' {
+        & (Join-Path (Get-SourceDir) 'install.ps1') @rest
+        exit $LASTEXITCODE
+    }
+    'init' {
+        & (Join-Path (Get-SourceDir) 'install.ps1') @rest
+        exit $LASTEXITCODE
+    }
     'status' {
         $ui = Get-ScriptPath 'ui.py'
         if (-not $ui) { throw (L 'localized UI helper is missing; reinstall codex-flow' '本地化 UI 组件缺失，请重新安装 codex-flow') }

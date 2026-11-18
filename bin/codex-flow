@@ -208,7 +208,7 @@ case "$cmd" in
         mkdir -p "$STATE_DIR/logs"
         start_log="$STATE_DIR/logs/flowpilot-start.log"
         : >"$start_log"
-        nohup "$overlay_bin" start >>"$start_log" 2>&1 &
+        nohup "$overlay_bin" "$sub" >>"$start_log" 2>&1 &
         start_pid=$!
         disown "$start_pid" 2>/dev/null || true
         started=false

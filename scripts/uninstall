@@ -4,10 +4,18 @@ set -euo pipefail
 CODEX_HOME="${CODEX_HOME:-$HOME/.codex}"
 CONFIG="$CODEX_HOME/config.toml"
 HOOKS="$CODEX_HOME/hooks.json"
-BIN_DIR="${CODEX_FLOW_BIN_DIR:-$HOME/.local/bin}"
+BIN_DIR_OVERRIDE="${CODEX_FLOW_BIN_DIR:-}"
 STATE_DIR="$CODEX_HOME/codex-flow"
 
-if [[ -f "$STATE_DIR/shell/bin_dir" ]]; then BIN_DIR="$(cat "$STATE_DIR/shell/bin_dir")"; fi
+if [[ -n "$BIN_DIR_OVERRIDE" ]]; then
+  BIN_DIR="$BIN_DIR_OVERRIDE"
+elif [[ -f "$STATE_DIR/bin_dir" ]]; then
+  BIN_DIR="$(cat "$STATE_DIR/bin_dir")"
+elif [[ -f "$STATE_DIR/shell/bin_dir" ]]; then
+  BIN_DIR="$(cat "$STATE_DIR/shell/bin_dir")"
+else
+  BIN_DIR="$HOME/.local/bin"
+fi
 
 # Remove the user LaunchAgent before deleting FlowPilot itself. A full uninstall
 # is the one place where terminating a launchd-managed running instance is
@@ -19,6 +27,12 @@ if [[ "$(uname -s 2>/dev/null || true)" == "Darwin" ]]; then
   launchctl bootout "gui/$(id -u)/$FLOWPILOT_LAUNCH_LABEL" >/dev/null 2>&1 || true
   launchctl bootout "gui/$(id -u)" "$FLOWPILOT_LAUNCH_PLIST" >/dev/null 2>&1 || true
   rm -f "$FLOWPILOT_LAUNCH_PLIST" 2>/dev/null || true
+  for overlay_candidate in "$STATE_DIR/bin/FlowPilot" "$STATE_DIR/bin/codex-flow-overlay"; do
+    if [[ -x "$overlay_candidate" && -S "$STATE_DIR/overlay.sock" ]]; then
+      "$overlay_candidate" stop >/dev/null 2>&1 || true
+      break
+    fi
+  done
 fi
 
 SHELL_HELPER="$STATE_DIR/shell/manage-shell.py"
@@ -52,7 +66,7 @@ if [[ "$preserve_pets" == true ]]; then
 else
   rm -rf "$STATE_DIR"
 fi
-rm -f "$BIN_DIR/codex-flow"
+rm -f "$BIN_DIR/codex-flow" "$BIN_DIR/codex-flow-mcp"
 
 if [[ -f "$CONFIG" ]] && command -v python3 >/dev/null 2>&1; then
   python3 - "$CONFIG" <<'PY'

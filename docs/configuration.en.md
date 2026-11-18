@@ -327,7 +327,7 @@ If user/repository policy forces Parent to `max`, the plan records that Worker r
 
 Deep Worker reasoning does not automatically mean using a Parent-class model, and `latest-efficient + max` is not treated as equivalent to `latest-capable`.
 
-ExecutionPlan v7 exposes separate role resources:
+ExecutionPlan v11 exposes separate role resources:
 
 ```text
 explorer_capability_policy / explorer_model / explorer_reasoning
@@ -535,4 +535,4 @@ default_subagent_model = "gpt-5.6-luna"
 default_subagent_reasoning_effort = "xhigh"
 ```
 
-This is only the runtime fallback. ExecutionPlan v7 carries per-role resource intent; the baseline is used when the active runtime cannot apply a requested per-spawn override.
+This is only the runtime fallback. ExecutionPlan v11 carries per-role resource intent; the baseline is used when the active runtime cannot apply a requested per-spawn override.

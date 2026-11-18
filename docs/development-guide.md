@@ -37,7 +37,7 @@ flowchart TD
 
 `strategy plan` 只输出计划 JSON，不会启动 Worker 或发起模型调用。宿主 Agent 负责执行；生命周期、预算和阶段 helper 返回确定性决策，不主动 spawn 或 cancel。Hooks 用于遥测，不能强制宿主遵守策略门禁。
 
-先记住三个版本边界：持久化用户策略是 schema v4，执行计划是 schema v11，任务 ledger 是 schema v2。仓库里部分旧文档仍写 `ExecutionPlan v7`，例如 README 的深入文档表和旧版段落；阅读实现与当前运行时契约时以 v11 文档和源码为准。这是文档版本漂移，不能据此推断运行时仍是 v7。
+先记住三个版本边界：持久化用户策略是 schema v4，执行计划是 schema v11，任务 ledger 是 schema v2。文档与当前运行时契约统一以 v11 为准。
 
 开发环境要求由 `pyproject.toml` 声明为 Python `>=3.8`。当前工作区实测 Python 为 `3.14.7`，这是本机验证结果，不是项目 CI 版本承诺。核心运行时使用 Python 标准库；MCP 也不需要先执行 `npm install`。macOS 悬浮窗另有 Swift 工具链要求，只在修改该应用时处理。
 
@@ -145,7 +145,7 @@ curl -fsS http://127.0.0.1:8787/healthz
 | SwiftUI/AppKit、IPC、overlay 数据展示 | `apps/macos-overlay/Sources/`、`Tests/` | `apps/macos-overlay/build.sh` 和该目录的 Swift 测试 |
 | 文档、默认 policy 或链接 | `docs/`、`README.md`、`policy/defaults.toml` | 文档格式、链接检查、`git diff --check` |
 
-Python 测试是混合形态：有直接执行 `main()` 的断言脚本，也有 `unittest`，还有需要 pytest 才能发现的测试；pytest 不是项目默认依赖。先看目标文件和对应 CI job 选择命令。[主 CI](../.github/workflows/ci.yml)、[生命周期与阶段测试](../.github/workflows/shared-strategy-lifecycle-ci.yml)、[OTA 测试](../.github/workflows/ota-ci.yml)给出了现有入口。`tests/runner.sh` 是 Benchmark runner 的集成测试，不是通用测试入口。
+Python 测试包含直接执行 `main()` 的断言脚本、`unittest`，以及 `pytest` 单元测试；`pyproject.toml` 已声明可选开发依赖 `dev = ["pytest>=7.0"]` 与 pytest 路径配置，CI 已全量运行 `pytest`、对话分析单元测试与核心契约测试。先看目标文件和对应 CI job 选择命令。[主 CI](../.github/workflows/ci.yml)、[生命周期与阶段测试](../.github/workflows/shared-strategy-lifecycle-ci.yml)、[OTA 测试](../.github/workflows/ota-ci.yml)给出了现有入口。`tests/runner.sh` 是 Benchmark runner 的集成测试，不是通用测试入口。
 
 首次上手可以先运行下面两项，预期分别输出 `strategy runtime test passed` 和 `task phase admission tests passed`：
 

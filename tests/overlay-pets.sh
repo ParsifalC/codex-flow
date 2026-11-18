@@ -10,7 +10,7 @@ export PET_FIXTURES_ROOT="$ROOT/tests/fixtures/pets"
 export CODEX_HOME="$FLOW_PET_BUILD/codex-home"
 
 
-swiftc \
+"$ROOT/apps/macos-overlay/swiftc.sh" \
   -framework Foundation \
   "$ROOT/apps/macos-overlay/Sources/Models/PetModels.swift" \
   "$ROOT/apps/macos-overlay/Sources/Services/PetActivity.swift" \
@@ -19,7 +19,7 @@ swiftc \
 
 "$FLOW_PET_BUILD/pet-activity-tests"
 
-swiftc \
+"$ROOT/apps/macos-overlay/swiftc.sh" \
   -framework AppKit \
   -framework ImageIO \
   -framework Combine \
@@ -30,14 +30,14 @@ swiftc \
   "$ROOT/apps/macos-overlay/Tests/PetAnimationTests.swift" \
   -o "$FLOW_PET_BUILD/pet-tests"
 
-swiftc -framework Combine \
+"$ROOT/apps/macos-overlay/swiftc.sh" -framework Combine \
   "$ROOT/apps/macos-overlay/Sources/Models/PetModels.swift" \
   "$ROOT/apps/macos-overlay/Sources/Models/PetBehavior.swift" \
   "$ROOT/apps/macos-overlay/Sources/Services/PetAnimator.swift" \
   "$ROOT/apps/macos-overlay/Tests/PetBehaviorTests.swift" \
   -o "$FLOW_PET_BUILD/pet-behavior-tests"
 
-swiftc -framework Combine \
+"$ROOT/apps/macos-overlay/swiftc.sh" -framework Combine \
   "$ROOT/apps/macos-overlay/Sources/Models/PetModels.swift" \
   "$ROOT/apps/macos-overlay/Sources/Models/PetBehavior.swift" \
   "$ROOT/apps/macos-overlay/Sources/Services/PetAnimator.swift" \
@@ -53,13 +53,13 @@ while IFS= read -r -d '' file; do
   SWIFT_SOURCES+=("$file")
 done < <(find "$ROOT/apps/macos-overlay/Sources" -name '*.swift' ! -name main.swift -print0)
 
-swiftc -framework Cocoa -framework SwiftUI -framework Combine -framework ImageIO \
+"$ROOT/apps/macos-overlay/swiftc.sh" -framework Cocoa -framework SwiftUI -framework Combine -framework ImageIO \
   "${SWIFT_SOURCES[@]}" \
   "$ROOT/apps/macos-overlay/Tests/PetCatalogTests.swift" \
   -o "$FLOW_PET_BUILD/pet-catalog-tests"
 "$FLOW_PET_BUILD/pet-catalog-tests"
 
-swiftc \
+"$ROOT/apps/macos-overlay/swiftc.sh" \
   -framework Cocoa \
   -framework SwiftUI \
   -framework Combine \
@@ -70,7 +70,7 @@ swiftc \
 
 "$FLOW_PET_BUILD/pet-overlay-tests"
 
-swiftc \
+"$ROOT/apps/macos-overlay/swiftc.sh" \
   -framework Cocoa \
   -framework SwiftUI \
   -framework Combine \

@@ -31,7 +31,12 @@ $Platform = "windows-$Arch"
 New-Item -ItemType Directory -Force -Path $TempRoot,$VersionsDir | Out-Null
 try {
     $ManifestPath = Join-Path $TempRoot 'codex-flow-update.json'
-    $ManifestUrl = "https://github.com/$Repo/releases/latest/download/codex-flow-update.json"
+    $ReleaseTag = $env:CODEX_FLOW_RELEASE_TAG
+    if ($ReleaseTag) {
+        $ManifestUrl = "https://github.com/$Repo/releases/download/$ReleaseTag/codex-flow-update.json"
+    } else {
+        $ManifestUrl = "https://github.com/$Repo/releases/latest/download/codex-flow-update.json"
+    }
     Say "-> Resolving latest codex-flow release for $Platform"
     try {
         Invoke-WebRequest -UseBasicParsing -Uri $ManifestUrl -OutFile $ManifestPath

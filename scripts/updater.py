@@ -972,7 +972,14 @@ def _snapshot(current: str) -> Path:
             shutil.copytree(path, managed / name)
     bin_backup = backup / "bin"
     bin_backup.mkdir()
-    for name in ("codex-flow", "codex-flow.ps1", "codex-flow.cmd"):
+    for name in (
+        "codex-flow",
+        "codex-flow.ps1",
+        "codex-flow.cmd",
+        "codex-flow-mcp",
+        "codex-flow-mcp.ps1",
+        "codex-flow-mcp.cmd",
+    ):
         path = _bin_dir() / name
         if path.exists():
             shutil.copy2(path, bin_backup / name)
@@ -1039,7 +1046,7 @@ def _restore_snapshot(backup: Path) -> None:
     bin_backup = backup / "bin"
     if bin_backup.exists():
         for path in bin_backup.iterdir():
-            _atomic_copy(path, _bin_dir() / path.name, executable=path.name == "codex-flow")
+            _atomic_copy(path, _bin_dir() / path.name, executable=path.name in {"codex-flow", "codex-flow-mcp"})
     overlay = backup / "overlay"
     if overlay.exists():
         for path in overlay.iterdir():
@@ -1193,14 +1200,15 @@ def _sync_managed_runtime(package_root: Path) -> None:
     bin_dir = _bin_dir()
     bin_dir.mkdir(parents=True, exist_ok=True)
     if os.name == "nt":
-        for name in ("codex-flow.ps1", "codex-flow.cmd"):
+        for name in ("codex-flow.ps1", "codex-flow.cmd", "codex-flow-mcp.ps1", "codex-flow-mcp.cmd"):
             src = package_root / "bin" / name
             if src.exists():
                 _atomic_copy(src, bin_dir / name)
     else:
-        src = package_root / "bin" / "codex-flow"
-        if src.exists():
-            _atomic_copy(src, bin_dir / "codex-flow", executable=True)
+        for name in ("codex-flow", "codex-flow-mcp"):
+            src = package_root / "bin" / name
+            if src.exists():
+                _atomic_copy(src, bin_dir / name, executable=True)
 
     if platform.system().lower() == "darwin":
         for name in ("FlowPilot", "codex-flow-overlay"):
@@ -1310,7 +1318,14 @@ def _ensure_current_version_package(version: str) -> Path | None:
                 if src.exists():
                     shutil.copytree(src, scripts / name)
             (staging / "bin").mkdir()
-            for name in ("codex-flow", "codex-flow.ps1", "codex-flow.cmd"):
+            for name in (
+                "codex-flow",
+                "codex-flow.ps1",
+                "codex-flow.cmd",
+                "codex-flow-mcp",
+                "codex-flow-mcp.ps1",
+                "codex-flow-mcp.cmd",
+            ):
                 src = _bin_dir() / name
                 if src.exists():
                     shutil.copy2(src, staging / "bin" / name)

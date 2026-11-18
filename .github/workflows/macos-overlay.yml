@@ -5,21 +5,31 @@ on:
     paths:
       - 'apps/macos-overlay/**'
       - 'bin/codex-flow'
+      - 'scripts/pets.py'
+      - 'scripts/pet_presets/**'
+      - 'scripts/analysis.py'
+      - 'scripts/analysis_core/**'
       - 'tests/overlay-language.sh'
       - 'tests/overlay-account.sh'
       - 'tests/overlay-turn-navigation.sh'
       - 'tests/overlay-pets.sh'
+      - 'tests/overlay-analysis.sh'
       - 'tests/fixtures/pets/**'
       - '.github/workflows/macos-overlay.yml'
   pull_request:
     paths:
       - 'apps/macos-overlay/**'
       - 'bin/codex-flow'
+      - 'scripts/pets.py'
+      - 'scripts/pet_presets/**'
+      - 'scripts/analysis.py'
+      - 'scripts/analysis_core/**'
       - 'tests/overlay-language.sh'
       - 'tests/overlay-account.sh'
       - 'tests/overlay-turn-navigation.sh'
       - 'tests/fixtures/pets/**'
       - 'tests/overlay-pets.sh'
+      - 'tests/overlay-analysis.sh'
       - '.github/workflows/macos-overlay.yml'
 
 jobs:
@@ -29,7 +39,7 @@ jobs:
       - uses: actions/checkout@v4
       - name: Test overlay runtime state machine
         run: |
-          swiftc \
+          apps/macos-overlay/swiftc.sh \
             -framework Cocoa \
             apps/macos-overlay/Sources/Controllers/OverlayScreenGeometry.swift \
             apps/macos-overlay/Sources/Controllers/OverlayRuntimeState.swift \
@@ -38,14 +48,14 @@ jobs:
           "$RUNNER_TEMP/overlay-runtime-tests"
       - name: Test weekly quota analytics semantics
         run: |
-          swiftc \
+          apps/macos-overlay/swiftc.sh \
             apps/macos-overlay/Sources/Models/TelemetryData.swift \
             apps/macos-overlay/Tests/TelemetryQuotaSelectionTests.swift \
             -o "$RUNNER_TEMP/telemetry-quota-tests"
           "$RUNNER_TEMP/telemetry-quota-tests"
       - name: Test telemetry query engine concurrent reads
         run: |
-          swiftc \
+          apps/macos-overlay/swiftc.sh \
             apps/macos-overlay/Sources/Models/TelemetryData.swift \
             apps/macos-overlay/Sources/Services/TelemetryQueryEngine.swift \
             apps/macos-overlay/Tests/TelemetryQueryEngineConcurrencyTests.swift \
@@ -53,7 +63,7 @@ jobs:
           "$RUNNER_TEMP/telemetry-query-engine-concurrency-tests"
       - name: Test telemetry watcher recovery and filesystem reattachment
         run: |
-          swiftc \
+          apps/macos-overlay/swiftc.sh \
             apps/macos-overlay/Sources/Models/TelemetryData.swift \
             apps/macos-overlay/Sources/Services/TelemetryWatcher.swift \
             apps/macos-overlay/Tests/TelemetryWatcherTests.swift \
@@ -65,18 +75,36 @@ jobs:
           FLOW_BUILD_ROOT="$(mktemp -d)"
           trap 'rm -rf "$FLOW_BUILD_ROOT"' EXIT
           export CODEX_HOME="$FLOW_BUILD_ROOT/codex-home"
-          swiftc \
+          apps/macos-overlay/swiftc.sh \
             apps/macos-overlay/Sources/Models/TelemetryData.swift \
             apps/macos-overlay/Sources/Services/TelemetryQueryEngine.swift \
             apps/macos-overlay/Tests/TelemetryTurnContextTests.swift \
             -o "$FLOW_BUILD_ROOT/telemetry-turn-context-tests"
           "$FLOW_BUILD_ROOT/telemetry-turn-context-tests"
+      - name: Test telemetry Phase 1 contract
+        run: |
+          apps/macos-overlay/swiftc.sh \
+            apps/macos-overlay/Sources/Models/TelemetryData.swift \
+            apps/macos-overlay/Sources/Services/TelemetryQueryEngine.swift \
+            apps/macos-overlay/Tests/TelemetryPhase1ContractTests.swift \
+            -o "$RUNNER_TEMP/telemetry-phase1-contract-tests"
+          "$RUNNER_TEMP/telemetry-phase1-contract-tests"
+      - name: Test telemetry worker token attribution
+        run: |
+          apps/macos-overlay/swiftc.sh \
+            apps/macos-overlay/Sources/Models/TelemetryData.swift \
+            apps/macos-overlay/Sources/Services/TelemetryQueryEngine.swift \
+            apps/macos-overlay/Tests/TelemetryWorkerTokenTests.swift \
+            -o "$RUNNER_TEMP/telemetry-worker-token-tests"
+          "$RUNNER_TEMP/telemetry-worker-token-tests"
       - name: Compile native overlay
         run: bash apps/macos-overlay/build.sh
       - name: Verify startup snapshot recovery ordering
         run: bash tests/overlay-startup.sh
       - name: Verify turn navigation and selection persistence
         run: bash tests/overlay-turn-navigation.sh
+      - name: Verify conversation analysis overlay integration
+        run: bash tests/overlay-analysis.sh
       - name: Verify Petdex native atlas and reducer
         run: bash tests/overlay-pets.sh
       - name: Verify language settings preserve the policy

@@ -23,9 +23,20 @@ else:
     import adapter  # type: ignore
 
 
+def _server_version() -> str:
+    for path in (_MODULE_DIR.parents[1] / "VERSION", _MODULE_DIR / "VERSION"):
+        try:
+            value = path.read_text(encoding="utf-8-sig").strip().lstrip("v")
+            if value:
+                return value
+        except OSError:
+            continue
+    return "0.0.0"
+
+
 JSONRPC_VERSION = "2.0"
 SERVER_NAME = "chatgpt-codex-flow"
-SERVER_VERSION = "2.1.14"
+SERVER_VERSION = _server_version()
 MAX_REQUEST_BYTES = 1024 * 1024
 
 

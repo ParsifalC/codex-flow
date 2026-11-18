@@ -31,7 +31,7 @@ and copy actions. Task, History, and Account hide 300-minute (five-hour) quota
 windows while retaining collection and other periods. Native glass uses
 `NSVisualEffectView`, with an opaque fallback for reduced transparency.
 More → Language offers system, Chinese, and English; the saved setting applies immediately.
-Turn goals display in full without an expand button. Execution details start expanded;
+Turn goals display in full without an expand button. Execution details start collapsed;
 the full plan JSON remains optional. Plan counts describe staffing by task stage,
 while participation counts describe agents recorded this turn. Reusing a plan does
 not imply rerunning every stage. Statistics aggregate locally recorded completed
@@ -98,12 +98,12 @@ When enabled:
 
 ## 🛠️ Showcase & Retina Screenshot Pipeline
 
-FlowPilot features a built-in SwiftUI `ImageRenderer` screenshot utility ([scripts/generate_showcase.swift](file:///Users/parsifal/Repo/SkillHub/codex-flow/scripts/generate_showcase.swift)) to generate unclipped, 2x/3x Retina screenshots and promotional artwork:
+FlowPilot features a built-in SwiftUI `ImageRenderer` screenshot utility ([scripts/generate_showcase.swift](../scripts/generate_showcase.swift)) to generate unclipped, 2x/3x Retina screenshots and promotional artwork:
 
 ```bash
 # Compile and run screenshot & poster generator
 SWIFT_FILES=($(find apps/macos-overlay/Sources -name "*.swift" ! -name "main.swift"))
-swiftc -framework Cocoa -framework SwiftUI -framework Combine "${SWIFT_FILES[@]}" scripts/generate_showcase.swift -o bin/generate_showcase
+./apps/macos-overlay/swiftc.sh -framework Cocoa -framework SwiftUI -framework Combine "${SWIFT_FILES[@]}" scripts/generate_showcase.swift -o bin/generate_showcase
 bin/generate_showcase
 ```
 

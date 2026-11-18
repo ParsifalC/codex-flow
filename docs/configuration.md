@@ -364,7 +364,7 @@ repair loop
 
 更高 reasoning 不等于自动换成 Parent-class model，也不能把 `latest-efficient + max` 当成 `latest-capable` 的等价替代。
 
-ExecutionPlan v7 把角色资源明确拆开：
+ExecutionPlan v11 把角色资源明确拆开：
 
 ```text
 explorer_capability_policy / explorer_model / explorer_reasoning
@@ -576,4 +576,4 @@ default_subagent_model = "gpt-5.6-luna"
 default_subagent_reasoning_effort = "xhigh"
 ```
 
-它只是 runtime fallback，不属于某个 Strategy 的固定语义。ExecutionPlan v7 支持 per-role reasoning/capability intent；运行时不支持 override 时才使用这个 baseline。
+它只是 runtime fallback，不属于某个 Strategy 的固定语义。ExecutionPlan v11 支持 per-role reasoning/capability intent；运行时不支持 override 时才使用这个 baseline。

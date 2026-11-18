@@ -32,7 +32,12 @@ if [[ "$CHANNEL" != "stable" ]]; then
   fail "first-install bootstrap currently supports the stable channel only; install stable first, then switch update.channel to $CHANNEL"
 fi
 
-manifest_url="https://github.com/$REPO/releases/latest/download/codex-flow-update.json"
+RELEASE_TAG="${CODEX_FLOW_RELEASE_TAG:-}"
+if [[ -n "$RELEASE_TAG" ]]; then
+  manifest_url="https://github.com/$REPO/releases/download/$RELEASE_TAG/codex-flow-update.json"
+else
+  manifest_url="https://github.com/$REPO/releases/latest/download/codex-flow-update.json"
+fi
 manifest="$TMP_DIR/codex-flow-update.json"
 say "→ Resolving latest codex-flow release for $platform"
 if ! curl -fL --retry 3 --connect-timeout 15 "$manifest_url" -o "$manifest"; then

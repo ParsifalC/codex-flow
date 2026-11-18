@@ -291,6 +291,7 @@ printf '%s\n' "$VERSION" > "$STATE_DIR/version"
 printf '%s\n' "$BIN_DIR" > "$STATE_DIR/bin_dir"
 cp "$DEFAULTS" "$STATE_DIR/defaults.toml"
 cp "$ROOT_DIR/bin/codex-flow" "$BIN_DIR/codex-flow"; chmod +x "$BIN_DIR/codex-flow"
+cp "$ROOT_DIR/bin/codex-flow-mcp" "$BIN_DIR/codex-flow-mcp"; chmod +x "$BIN_DIR/codex-flow-mcp"
 for file in updater.py update_runtime_config.py telemetry.py manage-hooks.py manage-instructions.py menu.py localization.py ui.py pets.py doctor.py strategy_runtime.py; do cp "$ROOT_DIR/scripts/$file" "$STATE_DIR/$file"; done
 cp "$ROOT_DIR/templates/flow-pilot-instructions.md" "$STATE_DIR/flow-pilot-instructions.md"
 rm -rf "$STATE_DIR/strategies" "$STATE_DIR/telemetry_core"

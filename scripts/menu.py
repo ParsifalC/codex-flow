@@ -3,9 +3,11 @@
 
 from __future__ import annotations
 
+import json
 import os
 import subprocess
 import sys
+import time
 import unicodedata
 from pathlib import Path
 from typing import Any
@@ -393,8 +395,10 @@ def run_showcase_generation() -> bool:
         return False
 
     output_bin.parent.mkdir(parents=True, exist_ok=True)
+    swiftc_wrapper = src / "apps" / "macos-overlay" / "swiftc.sh"
+    swiftc_cmd = str(swiftc_wrapper) if swiftc_wrapper.is_file() else "swiftc"
     compile_cmd = [
-        "swiftc",
+        swiftc_cmd,
         "-framework", "Cocoa",
         "-framework", "SwiftUI",
         "-framework", "Combine",
@@ -432,6 +436,22 @@ def handle_generate_showcase() -> None:
     pause_prompt()
 
 
+def _stop_overlay_daemon(overlay_bin: Path) -> None:
+    try:
+        subprocess.run([str(overlay_bin), "stop"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    except Exception:
+        return
+    deadline = time.monotonic() + 3.0
+    while time.monotonic() < deadline:
+        try:
+            res = subprocess.run([str(overlay_bin), "status"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            if res.returncode != 0:
+                return
+        except Exception:
+            return
+        time.sleep(0.1)
+
+
 def handle_manage_overlay() -> None:
     if sys.platform != "darwin":
         print(f"\n{style.YELLOW}⚠️ {T('The native FlowPilot floating window is available only on macOS.', 'FlowPilot 原生悬浮窗仅支持 macOS 系统。')}{style.RESET}")
@@ -454,7 +474,7 @@ def handle_manage_overlay() -> None:
         if not has_bin:
             print(f"  {T('Status', '当前状态')}: {style.YELLOW}⚠️ {T('Not built yet (binary not found)', '尚未编译构建 (未找到可执行文件)')}{style.RESET}")
         elif is_running:
-            print(f"  {T('Status', '当前状态')}: {style.GREEN}● {T('running (hover 0.4s to expand Summary)', '正在运行 (Hover 0.4s 展开 Summary)')}{style.RESET}")
+            print(f"  {T('Status', '当前状态')}: {style.GREEN}● {T('running (click widget to open details)', '正在运行 (点击浮窗展开详情)')}{style.RESET}")
         else:
             print(f"  {T('Status', '当前状态')}: {style.DIM}○ {T('stopped (ready to start)', '未运行 (就绪)')}{style.RESET}")
 
@@ -481,11 +501,7 @@ def handle_manage_overlay() -> None:
 
         if choice == "1":
             if is_running:
-                try:
-                    subprocess.run([str(overlay_bin), "stop"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-                    subprocess.run(["pkill", "-f", "FlowPilot.*start|codex-flow-overlay.*start|bin/FlowPilot"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-                except Exception:
-                    pass
+                _stop_overlay_daemon(overlay_bin)
                 print(f"{style.YELLOW}{T('Widget stopped.', '浮窗已停止。')}{style.RESET}")
                 pause_prompt()
             else:
@@ -500,7 +516,7 @@ def handle_manage_overlay() -> None:
                             overlay_bin = get_overlay_bin()
                             if overlay_bin and overlay_bin.exists():
                                 launch_overlay_daemon(overlay_bin)
-                                print(f"{style.GREEN}{T('Widget started. It appears near the top-right and expands after a 0.4s hover.', '浮窗已启动！默认在屏幕右上角圆形悬浮，光标停留 0.4 秒展开。')}{style.RESET}")
+                                print(f"{style.GREEN}{T('Widget started. Click the widget near the top-right to open details.', '浮窗已启动！默认显示在屏幕右上角，点击浮窗即可展开详情。')}{style.RESET}")
                             else:
                                 print(f"{style.RED}{T('Binary not found after build.', '编译成功但未找到可执行文件。')}{style.RESET}")
                         else:
@@ -509,24 +525,20 @@ def handle_manage_overlay() -> None:
                 else:
                     try:
                         launch_overlay_daemon(overlay_bin)
-                        print(f"{style.GREEN}{T('Widget started. It appears near the top-right and expands after a 0.4s hover.', '浮窗已启动！默认在屏幕右上角圆形悬浮，光标停留 0.4 秒展开。')}{style.RESET}")
+                        print(f"{style.GREEN}{T('Widget started. Click the widget near the top-right to open details.', '浮窗已启动！默认显示在屏幕右上角，点击浮窗即可展开详情。')}{style.RESET}")
                     except Exception as exc:
                         print(f"{style.RED}{T('Start failed', '启动失败')}: {exc}{style.RESET}")
                     pause_prompt()
 
         elif choice == "2":
             if is_running and overlay_bin:
-                try:
-                    subprocess.run([str(overlay_bin), "stop"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-                    subprocess.run(["pkill", "-f", "FlowPilot.*start|codex-flow-overlay.*start|bin/FlowPilot"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-                except Exception:
-                    pass
+                _stop_overlay_daemon(overlay_bin)
             if run_overlay_build():
                 overlay_bin = get_overlay_bin()
                 if overlay_bin and overlay_bin.exists():
                     try:
                         launch_overlay_daemon(overlay_bin)
-                        print(f"\n{style.GREEN}✨ {T('Build succeeded and widget started! It appears near the top-right.', '✨ 编译完成并已成功启动浮窗！默认在屏幕右上角圆形悬浮，光标停留 0.4 秒展开。')}{style.RESET}")
+                        print(f"\n{style.GREEN}✨ {T('Build succeeded and widget started! Click the widget near the top-right to open details.', '✨ 编译完成并已成功启动浮窗！点击右上角浮窗即可展开详情。')}{style.RESET}")
                     except Exception as exc:
                         print(f"\n{style.RED}{T('Start failed', '启动失败')}: {exc}{style.RESET}")
                 else:
@@ -538,11 +550,7 @@ def handle_manage_overlay() -> None:
         elif choice == "3":
             if is_running and overlay_bin:
                 print(f"{style.DIM}{T('Stopping running widget before rebuild...', '重新编译前正在停止运行中的浮窗...')}{style.RESET}")
-                try:
-                    subprocess.run([str(overlay_bin), "stop"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-                    subprocess.run(["pkill", "-f", "FlowPilot.*start|codex-flow-overlay.*start|bin/FlowPilot"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-                except Exception:
-                    pass
+                _stop_overlay_daemon(overlay_bin)
             if run_overlay_build():
                 print(f"\n{style.GREEN}✨ {T('Widget build succeeded! You can now select [1] to start it.', '✨ 浮窗编译构建成功！可选择 [1] 启动浮窗。')}{style.RESET}")
             else:
@@ -592,52 +600,153 @@ def handle_repair_history() -> None:
         pause_prompt()
 
 
+def _resolve_helper_script(name: str) -> Path | None:
+    for candidate in (Path(__file__).resolve().with_name(name), STATE_DIR / name, get_source_dir() / "scripts" / name):
+        if candidate.is_file():
+            return candidate
+    return None
+
+
+def handle_manage_pets() -> None:
+    pets_script = _resolve_helper_script("pets.py")
+    if not pets_script:
+        print(f"{style.RED}❌ {T('Pet helper is missing.', '宠物组件缺失。')}{style.RESET}")
+        pause_prompt()
+        return
+
+    while True:
+        res = subprocess.run([sys.executable, str(pets_script), "list", "--json"], capture_output=True, text=True)
+        items: list[dict[str, Any]] = []
+        if res.returncode == 0 and res.stdout.strip():
+            try:
+                parsed = json.loads(res.stdout)
+                if isinstance(parsed, list):
+                    items = [row for row in parsed if isinstance(row, dict)]
+            except json.JSONDecodeError:
+                items = []
+
+        print(f"\n{style.BOLD}🐾 {T('Desktop Pets:', '桌面宠物管理:')}{style.RESET}")
+        if items:
+            for idx, item in enumerate(items, 1):
+                mark = f" {style.GREEN}*{style.RESET}" if item.get("current") else ""
+                name = str(item.get("displayName") or item.get("id") or "")
+                pid = str(item.get("id") or "")
+                print(f"  [{style.CYAN}{idx}{style.RESET}] {name} {style.DIM}({pid}){style.RESET}{mark}")
+        else:
+            print(f"  {style.DIM}{T('No pets installed yet.', '暂无已安装宠物。')}{style.RESET}")
+
+        print(f"  [{style.CYAN}d{style.RESET}] {T('Use default floating bubble', '恢复默认悬浮球 (default)')}")
+        print(f"  [{style.CYAN}i{style.RESET}] {T('Install pet from Petdex slug or local path/ZIP', '从 Petdex 名称或本地目录/ZIP 安装宠物')}")
+        print(f"  [{style.CYAN}0{style.RESET}] 🔙 {T('Back to main menu', '返回主菜单')}\n")
+
+        try:
+            choice = input(f"{style.CYAN}{T('Select action', '请选择操作')}: {style.RESET}").strip()
+        except (KeyboardInterrupt, EOFError):
+            break
+
+        if choice in ("0", "q", "exit", "back"):
+            break
+        if choice.lower() == "d":
+            subprocess.run([sys.executable, str(pets_script), "use", "default"])
+            pause_prompt()
+            continue
+        if choice.lower() == "i":
+            try:
+                source = input(f"{style.CYAN}{T('Enter Petdex slug, URL, or local path: ', '请输入 Petdex 名称、URL 或本地路径：')}{style.RESET}").strip()
+            except (KeyboardInterrupt, EOFError):
+                continue
+            if source:
+                subprocess.run([sys.executable, str(pets_script), "install", source])
+                pause_prompt()
+            continue
+        if choice.isdigit():
+            idx = int(choice)
+            if 1 <= idx <= len(items):
+                subprocess.run([sys.executable, str(pets_script), "use", str(items[idx - 1]["id"])])
+                pause_prompt()
+                continue
+        print(f"{style.RED}❌ {T('Invalid option', '无效选项')}{style.RESET}")
+        pause_prompt()
+
+
+def handle_manage_language() -> None:
+    global LANG
+    ui_script = _resolve_helper_script("ui.py")
+    if not ui_script:
+        print(f"{style.RED}❌ {T('UI helper is missing.', 'UI 组件缺失。')}{style.RESET}")
+        pause_prompt()
+        return
+
+    print(f"\n{style.BOLD}🌐 {T('Interface Language:', '界面语言设置:')}{style.RESET}")
+    subprocess.run([sys.executable, str(ui_script), "language"])
+    print(f"\n  [{style.CYAN}1{style.RESET}] auto ({T('Follow system', '跟随系统')})")
+    print(f"  [{style.CYAN}2{style.RESET}] zh (中文)")
+    print(f"  [{style.CYAN}3{style.RESET}] en (English)")
+    print(f"  [{style.CYAN}0{style.RESET}] 🔙 {T('Back to main menu', '返回主菜单')}\n")
+
+    try:
+        choice = input(f"{style.CYAN}{T('Select language [0-3]', '请选择语言 [0-3]')}: {style.RESET}").strip()
+    except (KeyboardInterrupt, EOFError):
+        return
+
+    mapping = {"1": "auto", "2": "zh", "3": "en"}
+    if choice in ("0", "", "q", "exit", "back"):
+        return
+    selected = mapping.get(choice, choice.lower())
+    if selected not in ("auto", "zh", "en"):
+        print(f"{style.RED}❌ {T('Invalid option', '无效选项')}{style.RESET}")
+        pause_prompt()
+        return
+    res = subprocess.run([sys.executable, str(ui_script), "language", selected])
+    if res.returncode == 0:
+        LANG = resolve_language(CODEX_HOME / "codex-flow.toml")
+    pause_prompt()
+
+
 def main_menu() -> int:
     version = get_version()
     while True:
         print_banner(version)
         update_state = cached_update_status(trigger_background=True)
         update_label = updater_menu_label(LANG, update_state)
-        items = [
-            ("1", T("🪟 macOS native floating widget", "🪟 macOS 原生悬浮窗"), "overlay widget"),
-            ("2", T("📊 Latest task card", "📊 查看最新任务卡片"), "usage last"),
-            ("3", T("📜 Task history", "📜 浏览历史任务列表"), "usage list"),
-            ("4", T("📈 Project aggregate statistics", "📈 项目聚合统计分析"), "usage stats"),
-            ("5", T("🎯 Effective policy", "🎯 查看生效策略配置"), "status"),
-            ("6", T("🩺 Diagnostics", "🩺 运行系统诊断检查"), "doctor"),
-            ("7", T("⚡ Local quick Benchmark", "⚡ 本地快速 Benchmark"), "benchmark-local quick"),
-            ("8", update_label, "update"),
-            ("9", T("🛠️ Repair telemetry history", "🛠️ 修复历史遥测数据"), "telemetry repair"),
-            ("10", T("🖼 Regenerate Showcase / promotional images", "🖼 重新生成 Showcase / 宣传图"), "showcase"),
-        ]
-        for key, label, command in items:
+        raw_items: list[tuple[str, str, Any]] = []
+        if sys.platform == "darwin":
+            raw_items.append((T("🪟 macOS native floating widget", "🪟 macOS 原生悬浮窗"), "overlay widget", handle_manage_overlay))
+        raw_items.extend([
+            (T("📊 Latest task card", "📊 查看最新任务卡片"), "usage last", handle_show_last),
+            (T("📜 Task history", "📜 浏览历史任务列表"), "usage list", handle_show_history),
+            (T("📈 Project aggregate statistics", "📈 项目聚合统计分析"), "usage stats", handle_show_stats),
+            (T("🎯 Effective policy", "🎯 查看生效策略配置"), "status", handle_show_status),
+            (T("🩺 Diagnostics", "🩺 运行系统诊断检查"), "doctor", handle_run_doctor),
+            (T("🐾 Desktop pets", "🐾 桌面宠物管理"), "pets", handle_manage_pets),
+            (T("🌐 Interface language", "🌐 界面语言设置"), "language", handle_manage_language),
+            (T("⚡ Local quick Benchmark", "⚡ 本地快速 Benchmark"), "benchmark-local quick", handle_run_benchmark),
+            (update_label, "update", handle_update),
+            (T("🛠️ Repair telemetry history", "🛠️ 修复历史遥测数据"), "telemetry repair", handle_repair_history),
+        ])
+        if (get_source_dir() / "scripts" / "generate_showcase.swift").is_file():
+            raw_items.append((T("🖼 Regenerate Showcase / promotional images", "🖼 重新生成 Showcase / 宣传图"), "showcase", handle_generate_showcase))
+
+        handlers: dict[str, Any] = {}
+        for idx, (label, command, handler) in enumerate(raw_items, 1):
+            key = str(idx)
+            handlers[key] = handler
             print(f"  [{style.CYAN}{key}{style.RESET}] {label} {style.DIM}({command}){style.RESET}")
         print(f"  [{style.CYAN}0{style.RESET}] 🚪 {T('Exit', '退出')}\n")
+        max_opt = len(raw_items)
         try:
-            choice = input(f"{style.CYAN}{T('Enter option [0-10]', '请输入选项 [0-10]')}: {style.RESET}").strip()
+            choice = input(f"{style.CYAN}{T(f'Enter option [0-{max_opt}]', f'请输入选项 [0-{max_opt}]')}: {style.RESET}").strip()
         except (KeyboardInterrupt, EOFError):
             print("\n" + T("👋 Exited codex-flow console.", "👋 已退出 codex-flow 控制台。"))
             return 0
         if choice in ("0", "q", "exit"):
             print(T("👋 Exited codex-flow console.", "👋 已退出 codex-flow 控制台。"))
             return 0
-        handlers = {
-            "1": handle_manage_overlay,
-            "2": handle_show_last,
-            "3": handle_show_history,
-            "4": handle_show_stats,
-            "5": handle_show_status,
-            "6": handle_run_doctor,
-            "7": handle_run_benchmark,
-            "8": handle_update,
-            "9": handle_repair_history,
-            "10": handle_generate_showcase,
-        }
         handler = handlers.get(choice)
         if handler:
             handler()
         else:
-            print(f"{style.RED}❌ {T('Invalid option; enter 0-10', '无效选项，请输入 0-10')}{style.RESET}")
+            print(f"{style.RED}❌ {T(f'Invalid option; enter 0-{max_opt}', f'无效选项，请输入 0-{max_opt}')}{style.RESET}")
             pause_prompt()
     return 0
 

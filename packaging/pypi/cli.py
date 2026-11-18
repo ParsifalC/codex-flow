@@ -2,10 +2,13 @@
 
 from __future__ import annotations
 
+import importlib.util
+import json
 import os
 import platform
 import subprocess
 import sys
+import time
 from pathlib import Path
 from typing import List, Optional
 
@@ -78,31 +81,87 @@ def run_python_script(script_path: Path, args: List[str], env: Optional[dict] = 
 
 def handle_install(root: Path, args: List[str]) -> int:
     """Execute installation bootstrap."""
-    is_windows = platform.system() == "Windows"
+    use_local = False
+    use_release = False
+    passthrough_args: List[str] = []
+    for arg in args:
+        if arg in ("--local", "--offline"):
+            use_local = True
+        elif arg == "--from-release":
+            use_release = True
+        else:
+            passthrough_args.append(arg)
 
-    # Prefer install-release scripts for full multi-platform + prebuilt FlowPilot support
-    if is_windows:
-        installer = root / "install-release.ps1"
-        if not installer.exists():
-            installer = root / "install.ps1"
-        if not installer.exists():
-            print("Error: install.ps1 not found in codex-flow package", file=sys.stderr)
+    if use_local and use_release:
+        print("Error: --local/--offline and --from-release cannot be used together.", file=sys.stderr)
+        return 2
+
+    is_windows = platform.system() == "Windows"
+    is_darwin = platform.system() == "Darwin"
+    in_checkout = (root / ".git").exists()
+    has_prebuilt_overlay = (root / "apps" / "macos-overlay" / "bin" / "FlowPilot").is_file()
+
+    version_file = root / "VERSION"
+    pkg_version = (
+        version_file.read_text(encoding="utf-8-sig").strip().lstrip("v")
+        if version_file.is_file()
+        else "dev"
+    )
+
+    def _installer_cmd(installer: Path) -> List[str]:
+        if is_windows:
+            return ["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", str(installer), *passthrough_args]
+        return ["bash", str(installer), *passthrough_args]
+
+    should_try_release = use_release or (
+        not use_local and not in_checkout and is_darwin and not has_prebuilt_overlay
+    )
+
+    if should_try_release:
+        release_installer = root / ("install-release.ps1" if is_windows else "install-release.sh")
+        if release_installer.exists():
+            run_env = os.environ.copy()
+            if pkg_version != "dev" and "-" not in pkg_version and not (use_release and "CODEX_FLOW_RELEASE_TAG" in run_env):
+                run_env["CODEX_FLOW_RELEASE_TAG"] = f"v{pkg_version}"
+            try:
+                proc = subprocess.run(_installer_cmd(release_installer), env=run_env)
+                if proc.returncode == 0 or use_release:
+                    return proc.returncode
+                print(
+                    "Note: prebuilt release bootstrap unavailable; falling back to bundled installer.",
+                    file=sys.stderr,
+                )
+            except KeyboardInterrupt:
+                return 130
+        elif use_release:
+            print("Error: release installer not found in codex-flow package", file=sys.stderr)
             return 1
-        cmd = ["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", str(installer), *args]
-    else:
-        installer = root / "install-release.sh"
-        if not installer.exists():
-            installer = root / "install.sh"
-        if not installer.exists():
-            print("Error: install.sh not found in codex-flow package", file=sys.stderr)
-            return 1
-        cmd = ["bash", str(installer), *args]
+
+    local_installer = root / ("install.ps1" if is_windows else "install.sh")
+    if not local_installer.exists():
+        print(f"Error: {local_installer.name} not found in codex-flow package", file=sys.stderr)
+        return 1
 
     try:
-        proc = subprocess.run(cmd)
+        proc = subprocess.run(_installer_cmd(local_installer))
         return proc.returncode
     except KeyboardInterrupt:
         return 130
+
+
+def _is_zh_ui(root: Path) -> bool:
+    loc = find_script("localization.py", root)
+    if not loc:
+        return False
+    try:
+        spec = importlib.util.spec_from_file_location("codex_flow_cli_loc", loc)
+        if spec and spec.loader:
+            mod = importlib.util.module_from_spec(spec)
+            spec.loader.exec_module(mod)
+            return str(mod.resolve_language(POLICY_FILE)) == "zh"
+    except Exception:
+        pass
+    return False
 
 
 def handle_overlay(root: Path, args: List[str]) -> int:
@@ -130,18 +189,64 @@ def handle_overlay(root: Path, args: List[str]) -> int:
         )
         return 1
 
+    is_zh = _is_zh_ui(root)
     sub = args[0] if args else "toggle"
     if sub in ("start", "restart"):
         logs_dir = STATE_DIR / "logs"
         logs_dir.mkdir(parents=True, exist_ok=True)
         start_log = logs_dir / "flowpilot-start.log"
-        with open(start_log, "a", encoding="utf-8") as lf:
-            proc = subprocess.Popen([str(overlay_bin), "start"], stdout=lf, stderr=lf)
-        print("🚀 Launched FlowPilot in background.")
-        return 0
-    else:
-        proc = subprocess.run([str(overlay_bin), *args])
-        return proc.returncode
+        with open(start_log, "w", encoding="utf-8") as lf:
+            proc = subprocess.Popen(
+                [str(overlay_bin), sub],
+                stdin=subprocess.DEVNULL,
+                stdout=lf,
+                stderr=lf,
+                start_new_session=True,
+            )
+        started = False
+        for _ in range(50):
+            try:
+                status_proc = subprocess.run(
+                    [str(overlay_bin), "status", "--json"],
+                    capture_output=True,
+                    text=True,
+                    timeout=2,
+                )
+                if status_proc.returncode == 0 and status_proc.stdout.strip():
+                    payload = json.loads(status_proc.stdout)
+                    if isinstance(payload, dict) and payload.get("pid") == proc.pid:
+                        started = True
+                        break
+            except (OSError, ValueError, subprocess.SubprocessError):
+                pass
+            if proc.poll() is not None:
+                break
+            time.sleep(0.1)
+
+        if started:
+            print("🚀 FlowPilot 已在后台启动。" if is_zh else "🚀 Launched FlowPilot in background.")
+            return 0
+
+        print(
+            "FlowPilot 启动失败，最近日志如下：" if is_zh else "FlowPilot failed to start. Recent log output:",
+            file=sys.stderr,
+        )
+        try:
+            tail = start_log.read_text(encoding="utf-8", errors="replace").splitlines()[-40:]
+            if tail:
+                print("\n".join(tail), file=sys.stderr)
+        except OSError:
+            pass
+        print(
+            f"codex-flow: 启动校验失败；日志：{start_log}"
+            if is_zh
+            else f"codex-flow: startup verification failed; log: {start_log}",
+            file=sys.stderr,
+        )
+        return 1
+
+    proc = subprocess.run([str(overlay_bin), *args])
+    return proc.returncode
 
 
 def main(argv: Optional[List[str]] = None) -> int:
@@ -239,6 +344,46 @@ def main(argv: Optional[List[str]] = None) -> int:
         bench = find_script("analyze-benchmark.py", root)
         if bench:
             return run_python_script(bench, rest)
+
+    if cmd == "benchmark-corpus":
+        mat = find_script("materialize-corpus.py", root)
+        if not mat:
+            print("Error: materialize-corpus.py not found; reinstall codex-flow", file=sys.stderr)
+            return 1
+        profile = rest[0] if rest else "quick"
+        if profile not in ("quick", "full"):
+            print("codex-flow: benchmark-corpus profile must be quick or full", file=sys.stderr)
+            return 1
+        output_root = Path(rest[1]) if len(rest) > 1 else (Path.cwd() / ".codex-flow-benchmark")
+        output_root.mkdir(parents=True, exist_ok=True)
+        return run_python_script(
+            mat,
+            [
+                "--corpus", str(root / "benchmark" / "corpus.json"),
+                "--profiles", str(root / "benchmark" / "profiles.json"),
+                "--profile", profile,
+                "--output-dir", str(output_root / "corpus"),
+                "--manifest", str(output_root / "manifest.json"),
+            ],
+        )
+
+    if cmd == "uninstall":
+        if platform.system() == "Windows":
+            uninst = find_script("uninstall.ps1", root)
+            if not uninst:
+                print("Error: uninstall.ps1 not found in codex-flow package", file=sys.stderr)
+                return 1
+            cmd_list = ["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", str(uninst), *rest]
+        else:
+            uninst = find_script("uninstall", root)
+            if not uninst:
+                print("Error: uninstall script not found in codex-flow package", file=sys.stderr)
+                return 1
+            cmd_list = ["bash", str(uninst), *rest]
+        try:
+            return subprocess.run(cmd_list).returncode
+        except KeyboardInterrupt:
+            return 130
 
     print(f"codex-flow: unknown command: {cmd}", file=sys.stderr)
     print("Run 'codex-flow help' for available commands.", file=sys.stderr)

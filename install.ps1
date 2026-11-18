@@ -299,11 +299,15 @@ else { & python3 (Join-Path $StateDir 'manage-hooks.py') uninstall --hooks $Hook
 
 Copy-Item (Join-Path $RootDir 'bin/codex-flow.ps1') (Join-Path $BinDir 'codex-flow.ps1') -Force
 Copy-Item (Join-Path $RootDir 'bin/codex-flow.cmd') (Join-Path $BinDir 'codex-flow.cmd') -Force
+Copy-Item (Join-Path $RootDir 'bin/codex-flow-mcp.ps1') (Join-Path $BinDir 'codex-flow-mcp.ps1') -Force
+Copy-Item (Join-Path $RootDir 'bin/codex-flow-mcp.cmd') (Join-Path $BinDir 'codex-flow-mcp.cmd') -Force
 if ($PreviousBinDir) {
     $previousFullPath = [System.IO.Path]::GetFullPath($PreviousBinDir); $currentFullPath = [System.IO.Path]::GetFullPath($BinDir)
     if (-not [string]::Equals($previousFullPath, $currentFullPath, [System.StringComparison]::OrdinalIgnoreCase)) {
         Remove-Item (Join-Path $PreviousBinDir 'codex-flow.ps1') -Force -ErrorAction SilentlyContinue
         Remove-Item (Join-Path $PreviousBinDir 'codex-flow.cmd') -Force -ErrorAction SilentlyContinue
+        Remove-Item (Join-Path $PreviousBinDir 'codex-flow-mcp.ps1') -Force -ErrorAction SilentlyContinue
+        Remove-Item (Join-Path $PreviousBinDir 'codex-flow-mcp.cmd') -Force -ErrorAction SilentlyContinue
     }
 }
 

@@ -54,6 +54,9 @@ if ($hasPets) {
     Remove-Item $StateDir -Recurse -Force -ErrorAction SilentlyContinue
 }
 
+Remove-Item (Join-Path $BinDir 'codex-flow-mcp.ps1') -Force -ErrorAction SilentlyContinue
+Remove-Item (Join-Path $BinDir 'codex-flow-mcp.cmd') -Force -ErrorAction SilentlyContinue
+
 # When invoked through codex-flow.cmd, deleting the active batch wrapper before
 # it regains control makes cmd.exe report "The batch file cannot be found" and
 # return 1 even though uninstall succeeded. Let the wrapper self-delete last.

@@ -8,6 +8,20 @@ while [ -h "$TARGET" ]; do
   [[ $TARGET != /* ]] && TARGET="$DIR/$TARGET"
 done
 SCRIPT_DIR="$(cd -P "$(dirname "$TARGET")" && pwd)"
-ROOT_DIR="$(cd -P "$SCRIPT_DIR/.." && pwd)"
+REPO_ROOT="$(cd -P "$SCRIPT_DIR/.." && pwd)"
 
-exec python3 "$ROOT_DIR/apps/chatgpt-mcp/server.py" "$@"
+if [[ -f "$REPO_ROOT/apps/chatgpt-mcp/server.py" ]]; then
+  exec python3 "$REPO_ROOT/apps/chatgpt-mcp/server.py" "$@"
+fi
+
+CODEX_HOME="${CODEX_HOME:-$HOME/.codex}"
+SOURCE_FILE="$CODEX_HOME/codex-flow/source"
+if [[ -f "$SOURCE_FILE" ]]; then
+  SRC="$(cat "$SOURCE_FILE")"
+  if [[ -n "$SRC" && -f "$SRC/apps/chatgpt-mcp/server.py" ]]; then
+    exec python3 "$SRC/apps/chatgpt-mcp/server.py" "$@"
+  fi
+fi
+
+printf 'codex-flow-mcp: missing MCP server runtime; reinstall codex-flow\n' >&2
+exit 1

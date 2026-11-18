@@ -42,6 +42,13 @@ classifiers = [
 ]
 dependencies = []
 
+[project.optional-dependencies]
+dev = ["pytest>=7.0"]
+
+[tool.pytest.ini_options]
+pythonpath = [".", "scripts", "tests"]
+testpaths = ["tests"]
+
 [project.urls]
 Homepage = "https://github.com/ParsifalC/codex-flow"
 Repository = "https://github.com/ParsifalC/codex-flow"

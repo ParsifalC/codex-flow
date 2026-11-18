@@ -41,20 +41,31 @@ def version() -> str:
     return (ROOT / "VERSION").read_text(encoding="utf-8-sig").strip().lstrip("v")
 
 
+def _should_skip(path: Path) -> bool:
+    rel = path.relative_to(ROOT).as_posix()
+    if (
+        "__pycache__" in path.parts
+        or ".build" in path.parts
+        or path.suffix in {".pyc", ".pyo"}
+        or path.name == ".DS_Store"
+    ):
+        return True
+    if rel == "bin/generate_showcase":
+        return True
+    if rel.startswith("benchmark/results/") and path.name != ".gitkeep":
+        return True
+    return False
+
+
 def _collect(path: Path, seen: set[Path]) -> None:
     if path.is_file() and not path.is_symlink():
-        seen.add(path)
+        if not _should_skip(path):
+            seen.add(path)
         return
     if not path.is_dir():
         return
     for child in path.rglob("*"):
-        if (
-            child.is_file()
-            and not child.is_symlink()
-            and "__pycache__" not in child.parts
-            and child.suffix not in {".pyc", ".pyo"}
-            and child.name != ".DS_Store"
-        ):
+        if child.is_file() and not child.is_symlink() and not _should_skip(child):
             seen.add(child)
 
 

@@ -114,7 +114,7 @@ def ui_binary(args, state):
         env = dict(os.environ, CODEX_HOME=str(state / 'build-home'))
         with open(state / 'build.log', 'w') as log:
             os.chmod(str(state / 'build.log'), 0o600)
-            result = subprocess.run(['bash', str(ROOT / 'apps/macos-overlay/build.sh')], env=env, stdout=log, stderr=log)
+            result = subprocess.run(['bash', str(ROOT / 'apps/macos-overlay/build.sh'), '--build-only'], env=env, stdout=log, stderr=log)
         if result.returncode: raise ValueError('native build failed; see private build.log')
     # A local bundle gives the preview its own app identity and keyboard menu.
     app = state / 'FlowPilot Analysis Preview.app' / 'Contents'
